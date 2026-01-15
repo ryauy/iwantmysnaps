@@ -1,26 +1,93 @@
 @import "tailwindcss";
+@import "tw-animate-css";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+@plugin "tailwindcss-animate";
+
+@custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  --color-brand-yellow: #FFFC00;
+  --color-brand-black: #0F0F0F;
+  --color-brand-gray: #F2F2F2;
+  
+  --radius-sm: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+}
+
+:root {
+  /* Base - Light Mode */
+  --bg-page: #FAFAFA;
+  --bg-card: #FFFFFF;
+  --text-primary: #171717;
+  --text-secondary: #737373;
+  --border-subtle: #E5E5E5;
+  --border-strong: #171717;
+  
+  --primary: #FFFC00; /* Snapchat Yellow */
+  --primary-fg: #000000;
+  
+  --accent: #F4F4F5;
+  --accent-fg: #18181B;
+
+  --success: #00D65F;
+  --error: #FF3B30;
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    /* Base - Dark Mode */
+    --bg-page: #000000;
+    --bg-card: #0A0A0A;
+    --text-primary: #EDEDED;
+    --text-secondary: #A1A1AA;
+    --border-subtle: #262626;
+    --border-strong: #EDEDED;
+
+    --primary: #FFFC00;
+    --primary-fg: #000000;
+
+    --accent: #27272A;
+    --accent-fg: #FAFAFA;
   }
 }
 
+.dark {
+  --bg-page: #000000;
+  --bg-card: #0A0A0A;
+  --text-primary: #EDEDED;
+  --text-secondary: #A1A1AA;
+  --border-subtle: #262626;
+  --border-strong: #EDEDED;
+
+  --primary: #FFFC00;
+  --primary-fg: #000000;
+
+  --accent: #27272A;
+  --accent-fg: #FAFAFA;
+}
+
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Custom Utilities */
+.glass-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
+}
+
+.text-balance {
+  text-wrap: balance;
 }

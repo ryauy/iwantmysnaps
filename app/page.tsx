@@ -1,63 +1,290 @@
-import Image from "next/image";
+'use client';
+
+import { useState, useEffect } from 'react';
+import Dropzone from './components/Dropzone';
+import ConfigurationForm from './components/ConfigurationForm';
+import ProgressDashboard from './components/ProgressDashboard';
+import DownloadCard from './components/DownloadCard';
+import { Loader2, Ghost } from 'lucide-react';
+import { Card, CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+
+type Step = 'upload' | 'config' | 'processing' | 'download';
+
+interface AnalysisResult {
+  totalMemories: number;
+  photos: number;
+  videos: number;
+  totalSizeEstimate: string;
+  sessionId: string;
+}
 
 export default function Home() {
+  const [step, setStep] = useState<Step>('upload');
+  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [config, setConfig] = useState({
+    timezone: 'UTC',
+    limit: 0,
+    saveLocal: true,
+    organizeByMonth: false,
+    organizeByDay: false,
+  });
+  const [isStopped, setIsStopped] = useState(false);
+
+  useEffect(() => {
+    try {
+      const detectedZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      setConfig(prev => ({ ...prev, timezone: detectedZone }));
+    } catch (e) {
+      console.warn('Could not detect timezone', e);
+    }
+  }, []);
+
+  const [progress, setProgress] = useState({
+    processed: 0,
+    total: 0,
+    currentFile: '',
+    status: 'idle',
+    errors: [] as string[],
+  });
+  const [sessionId, setSessionId] = useState<string>('');
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+
+  const handleFileSelect = async (selectedFile: File) => {
+    setIsUploading(true);
+    
+    try {
+        const res = await fetch('/api/upload', {
+             method: 'POST',
+             body: selectedFile,
+             headers: {
+                 'Content-Type': selectedFile.type || 'application/octet-stream',
+                 'X-File-Name': selectedFile.name
+             }
+         });
+         
+         if (!res.ok) {
+             const err = await res.json();
+             throw new Error(err.error || 'Upload failed');
+         }
+         
+         const { sessionId: uploadedSessionId } = await res.json();
+         const analysisBody = { sessionId: uploadedSessionId };
+
+        const analyzeRes = await fetch('/api/analyze', {
+          method: 'POST',
+          body: JSON.stringify(analysisBody),
+          headers: { 'Content-Type': 'application/json' },
+        });
+        
+        const data = await analyzeRes.json();
+        
+        if (data.error) {
+            throw new Error(data.error);
+        }
+
+        setAnalysis(data);
+        setSessionId(data.sessionId); 
+        setStep('config');
+        
+    } catch (e: unknown) {
+        console.error("Upload/Analyze error:", e);
+        const message = e instanceof Error ? e.message : 'An error occurred';
+        alert(message);
+    } finally {
+        setIsUploading(false);
+    }
+  };
+
+  const [eventSource, setEventSource] = useState<EventSource | null>(null);
+
+  const startProcessing = (offset: number = 0) => {
+    setStep('processing');
+    setIsStopped(false);
+    
+    const safeOffset = typeof offset === 'number' ? offset : 0;
+    
+    const es = new EventSource(
+      `/api/process?sessionId=${sessionId}&timezone=${config.timezone}&limit=${config.limit}&saveLocal=${config.saveLocal}&organizeByMonth=${config.organizeByMonth}&organizeByDay=${config.organizeByDay}&offset=${safeOffset}`
+    );
+    setEventSource(es);
+
+    es.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      if (data.type === 'progress') {
+        setProgress((prev) => ({
+          ...prev,
+          processed: data.processed,
+          total: data.total,
+          currentFile: data.currentFile,
+          status: data.status,
+        }));
+      } else if (data.type === 'complete') {
+        es.close();
+        setStep('download');
+      } else if (data.type === 'error') {
+        setProgress((prev) => ({
+          ...prev,
+          errors: [...prev.errors, data.message],
+        }));
+      }
+    };
+
+    es.onerror = () => {
+      es.close();
+    };
+  };
+
+  const stopProcessing = () => {
+      if (eventSource) {
+          eventSource.close();
+          setEventSource(null);
+          setIsStopped(true);
+          setProgress(prev => ({ ...prev, status: 'stopped' }));
+      }
+  };
+
+  const handleDownload = async () => {
+    setIsDownloading(true);
+    window.location.href = `/api/download?sessionId=${sessionId}`;
+    setTimeout(() => setIsDownloading(false), 3000);
+  };
+
+  const steps = ['upload', 'config', 'processing', 'download'];
+  const currentStepIndex = steps.indexOf(step);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="min-h-screen bg-[var(--bg-page)] text-[var(--text-primary)] font-sans selection:bg-[var(--primary)] selection:text-black">
+      <main className="container mx-auto max-w-4xl min-h-screen flex flex-col p-6 lg:p-12 gap-6">
+        
+        {/* Header */}
+        <header className="flex items-center justify-between py-4 border-b border-[var(--border-subtle)]">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-[var(--primary)] rounded-lg flex items-center justify-center shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] dark:shadow-none border border-black hover:rotate-3 transition-transform">
+              <Ghost className="w-6 h-6 text-black fill-white" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight">iwantmysnaps</h1>
+              <p className="text-xs text-[var(--text-secondary)] font-medium">
+                recover your memories locally
+              </p>
+            </div>
+          </div>
+          
+          <div className="hidden md:flex items-center gap-2">
+             <span className="text-xs font-medium text-[var(--text-secondary)] bg-[var(--accent)] px-2 py-1 rounded-full">v0.1.0</span>
+          </div>
+        </header>
+
+        {/* Progress Bar */}
+        <div className="w-full h-1 bg-[var(--border-subtle)] rounded-full overflow-hidden">
+             <div 
+                className="h-full bg-[var(--primary)] transition-all duration-500 ease-out"
+                style={{ width: `${((currentStepIndex + 1) / steps.length) * 100}%` }}
+             />
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+
+        {/* Status Bar */}
+        <div className="flex justify-between items-end">
+            <div>
+                <span className="text-xs font-bold text-[var(--text-secondary)] mb-1 block uppercase tracking-wide">current step</span>
+                <h2 className="text-4xl font-bold tracking-tight capitalize">
+                    {step === 'processing' ? 'processing...' : step}
+                </h2>
+            </div>
+            <div className="hidden sm:flex items-center gap-1 font-mono text-[10px] md:text-xs uppercase tracking-wider bg-[var(--bg-card)] px-4 py-2 rounded-full border border-[var(--border-subtle)] shadow-sm">
+                 {steps.map((s, i) => (
+                    <div key={s} className="flex items-center">
+                        <span
+                            className={cn(
+                                "px-2 py-1 rounded transition-all duration-300",
+                                i === currentStepIndex 
+                                    ? "bg-[var(--primary)] text-black font-bold shadow-[2px_2px_0px_0px_rgba(0,0,0,1)] translate-y-[-1px]" 
+                                    : i < currentStepIndex 
+                                        ? "text-[var(--text-primary)] hover:text-[var(--primary)] cursor-default" 
+                                        : "text-[var(--text-secondary)]/50"
+                            )}
+                        >
+                            {s}
+                        </span>
+                        {i < steps.length - 1 && (
+                            <span className="text-[var(--border-subtle)] mx-1">/</span>
+                        )}
+                    </div>
+                 ))}
+            </div>
+        </div>
+
+        {/* Main Content Area */}
+        <div className="flex-1 min-h-[400px] relative">
+            {step === 'upload' && (
+                isUploading ? (
+                    <Card className="h-full flex flex-col items-center justify-center border-dashed border-2 bg-[var(--bg-page)] animate-in fade-in zoom-in-95 duration-300">
+                        <CardContent className="flex flex-col items-center gap-6 p-12 text-center">
+                            <Loader2 className="w-12 h-12 text-[var(--primary)] animate-spin" />
+                            <div className="space-y-2">
+                                <h3 className="text-2xl font-bold">analyzing your file...</h3>
+                                <p className="text-[var(--text-secondary)]">just a moment while we check the structure.</p>
+                            </div>
+                        </CardContent>
+                    </Card>
+                ) : (
+                    <Dropzone onFileSelect={handleFileSelect} />
+                )
+            )}
+
+            {step === 'config' && (
+                <ConfigurationForm
+                    config={config}
+                    setConfig={setConfig}
+                    onStart={() => startProcessing(0)}
+                    analysis={analysis}
+                />
+            )}
+
+            {step === 'processing' && (
+                <ProgressDashboard 
+                    progress={progress} 
+                    onStop={stopProcessing}
+                    isStopped={isStopped}
+                    onContinue={() => startProcessing(progress.processed)}
+                    onDownload={() => setStep('download')}
+                />
+            )}
+
+            {step === 'download' && (
+                <div className="h-full">
+                     {config.saveLocal ? (
+                        <Card className="h-full flex flex-col items-center justify-center bg-[var(--accent)] border-none">
+                            <CardContent className="flex flex-col items-center text-center gap-8 max-w-md">
+                                <div className="w-24 h-24 rounded-full bg-[var(--success)] flex items-center justify-center text-black mb-4 shadow-xl">
+                                    <Ghost className="w-12 h-12 fill-white text-black" />
+                                </div>
+                                <div className="space-y-2">
+                                    <h2 className="text-3xl font-bold">all done!</h2>
+                                    <p className="text-[var(--text-secondary)]">
+                                        your memories have been saved to:
+                                    </p>
+                                    <code className="block bg-[var(--bg-card)] px-4 py-3 rounded-lg font-mono text-sm border border-[var(--border-subtle)] mt-2">
+                                        ./memories_output/
+                                    </code>
+                                </div>
+                                <div className="grid gap-3 w-full">
+                                    <button 
+                                        onClick={() => window.location.reload()}
+                                        className="h-12 w-full rounded-xl border border-[var(--border-strong)] hover:bg-[var(--border-strong)] hover:text-[var(--bg-page)] transition-colors font-bold uppercase tracking-wide text-sm"
+                                    >
+                                        start over
+                                    </button>
+                                </div>
+                            </CardContent>
+                        </Card>
+                     ) : (
+                        <DownloadCard onDownload={handleDownload} isPreparing={isDownloading} />
+                     )}
+                </div>
+            )}
         </div>
       </main>
     </div>

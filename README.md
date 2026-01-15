@@ -1,36 +1,78 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# iwantmysnaps 📸
 
-## Getting Started
+**iwantmysnaps** is a private, local tool that repairs and organizes your Snapchat Memories export.
 
-First, run the development server:
+Snapchat exports often split your memories into disjointed files—separating the main photo/video from its date, location, and caption overlay. This leaves you with a messy folder of raw files that don't look like your original snaps.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+**iwantmysnaps** fixes this by processing everything on your computer, merging overlays back onto your photos, and restoring the correct metadata so they appear correctly in your gallery.
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+> **Privacy Note:** This tool runs 100% locally on your machine. Your private photos and videos are never uploaded to any server.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## ✨ Features
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- **Overlay Merging**: Automatically detects and re-applies the caption, date, and location stickers onto your images and videos.
+- **Metadata Restoration**: Writes the correct "Date Taken" and GPS location into the file's EXIF data.
+  - *Result:* Photos appear in the correct chronological order in Apple Photos, Google Photos, etc.
+- **Smart Organization**: Sorts files into folders like `YYYY-MM` or `YYYY-MM-DD`.
+- **Privacy First**: No cloud uploads. You run the server; you own the data.
 
-## Learn More
+## 🚀 Getting Started
 
-To learn more about Next.js, take a look at the following resources:
+### Prerequisites
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- **Node.js** (v18 or higher)
+- **Bun** (recommended) or **npm**
+- **FFmpeg** (Required for video processing)
+  - *Mac:* `brew install ffmpeg`
+  - *Windows:* `winget install ffmpeg` or download from [ffmpeg.org](https://ffmpeg.org)
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Installation
 
-## Deploy on Vercel
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/yourusername/iwantmysnaps.git
+   cd iwantmysnaps
+   ```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+2. Install dependencies:
+   ```bash
+   bun install
+   # or
+   npm install
+   ```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Usage
+
+1. **Request Your Data**:
+   - Go to [accounts.snapchat.com](https://accounts.snapchat.com).
+   - Click "My Data".
+   - Select **only** "Export your Memories" and "Export JSON Files".
+   - Download the `mydata_....zip` file when it's ready.
+
+2. **Run the Tool**:
+   ```bash
+   bun dev
+   # or
+   npm run dev
+   ```
+   Open [http://localhost:3000](http://localhost:3000) in your browser.
+
+3. **Process**:
+   - Drag and drop your `mydata_....zip` file into the app.
+   - Configure your organization preferences (e.g., group by month).
+   - Click **Start Processing**.
+
+Your repaired memories will be saved to the `memories_output` folder in the project directory.
+
+## 🛠 Troubleshooting
+
+- **Large Exports**: If your export is massive (10GB+), ensure you have enough free disk space for temporary extraction.
+- **Missing Overlays**: Very old snaps might not have overlay data preserved by Snapchat. These will be processed as standard images.
+
+## 🏗 Architecture
+
+For developers interested in how the file processing, image compositing, and metadata injection works, please read [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## License
+
+MIT
