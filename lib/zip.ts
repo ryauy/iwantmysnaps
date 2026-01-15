@@ -41,7 +41,7 @@ export function indexZip(zipPath: string): Promise<Map<string, ZipIndexEntry>> {
 
 export function getZipFile(zipPath: string): Promise<yauzl.ZipFile> {
     return new Promise((resolve, reject) => {
-        yauzl.open(zipPath, { lazyEntries: false }, (err, zipfile) => {
+        yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
              if (err || !zipfile) reject(err);
              else resolve(zipfile);
         });

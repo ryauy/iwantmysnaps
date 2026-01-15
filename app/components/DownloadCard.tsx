@@ -24,7 +24,7 @@ export default function DownloadCard({ onDownload, isPreparing }: DownloadCardPr
         <div className="space-y-4">
             <h2 className="text-3xl font-bold tracking-tight">ready for download</h2>
             <p className="text-[var(--text-secondary)]">
-                your memories have been successfully processed. click below to download your archive.
+                your memories have been successfully processed!
             </p>
         </div>
 
@@ -39,7 +39,7 @@ export default function DownloadCard({ onDownload, isPreparing }: DownloadCardPr
             ) : (
             <>
                 <Download className="w-5 h-5 mr-3" />
-                download archive
+                download zip
             </>
             )}
         </Button>

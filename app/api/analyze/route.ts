@@ -56,39 +56,51 @@ function parseHtmlMemories(html: string): MemoryEntry[] {
 }
 
 async function extractMemoriesFromZip(zipPath: string): Promise<MemoryEntry[]> {
-    const zipfile = await getZipFile(zipPath);
     return new Promise((resolve, reject) => {
-        let jsonEntry: yauzl.Entry | null = null;
-        let htmlEntry: yauzl.Entry | null = null;
+        let found = false;
 
-        zipfile.readEntry();
-        zipfile.on('entry', (entry) => {
-            if (entry.fileName.endsWith('memories_history.json')) {
-                jsonEntry = entry;
-            } else if (entry.fileName.endsWith('memories_history.html')) {
-                htmlEntry = entry;
-            }
+        yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
+            if (err) return reject(err);
+            if (!zipfile) return reject(new Error('Failed to open zip'));
+
+            zipfile.on('entry', async (entry) => {
+                if (found) {
+                    zipfile.readEntry();
+                    return;
+                }
+
+                if (entry.fileName.endsWith('memories_history.json')) {
+                    found = true;
+                    try {
+                        const buffer = await readEntryToBuffer(zipfile, entry);
+                        const content = buffer.toString('utf8');
+                        resolve(parseMemories(JSON.parse(content)));
+                    } catch (e) {
+                        reject(e);
+                    }
+                } else if (entry.fileName.endsWith('memories_history.html')) {
+                    found = true;
+                    try {
+                        const buffer = await readEntryToBuffer(zipfile, entry);
+                        const content = buffer.toString('utf8');
+                        resolve(parseHtmlMemories(content));
+                    } catch (e) {
+                        reject(e);
+                    }
+                } else {
+                    zipfile.readEntry();
+                }
+            });
+
+            zipfile.on('end', () => {
+                if (!found) {
+                    reject(new Error('Could not find memories_history.json or .html in ZIP'));
+                }
+            });
+
+            zipfile.on('error', reject);
             zipfile.readEntry();
         });
-
-        zipfile.on('end', async () => {
-             const targetEntry = jsonEntry || htmlEntry;
-             if (!targetEntry) {
-                 return reject(new Error('Could not find memories_history.json or .html in ZIP'));
-             }
-             try {
-                 const buffer = await readEntryToBuffer(zipfile, targetEntry);
-                 const content = buffer.toString('utf8');
-                 if (targetEntry === jsonEntry) {
-                     resolve(parseMemories(JSON.parse(content)));
-                 } else {
-                     resolve(parseHtmlMemories(content));
-                 }
-             } catch (e) {
-                 reject(e);
-             }
-        });
-        zipfile.on('error', reject);
     });
 }
 
