@@ -5,7 +5,7 @@ import Dropzone from './components/Dropzone';
 import ConfigurationForm from './components/ConfigurationForm';
 import ProgressDashboard from './components/ProgressDashboard';
 import DownloadCard from './components/DownloadCard';
-import { Loader2, Ghost } from 'lucide-react';
+import { Loader2, Ghost, ChevronDown, ExternalLink } from 'lucide-react';
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +50,7 @@ export default function Home() {
   const [sessionId, setSessionId] = useState<string>('');
   const [isDownloading, setIsDownloading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(false);
 
   const handleFileSelect = async (selectedFile: File) => {
     setIsUploading(true);
@@ -217,7 +218,7 @@ export default function Home() {
         </div>
 
         {/* Main Content Area */}
-        <div className="flex-1 min-h-[400px] relative">
+        <div className="flex-1 min-h-[400px] relative flex flex-col gap-4">
             {step === 'upload' && (
                 isUploading ? (
                     <Card className="h-full flex flex-col items-center justify-center border-dashed border-2 bg-[var(--bg-page)] animate-in fade-in zoom-in-95 duration-300">
@@ -230,7 +231,62 @@ export default function Home() {
                         </CardContent>
                     </Card>
                 ) : (
-                    <Dropzone onFileSelect={handleFileSelect} />
+                    <>
+                        <Card className="bg-[var(--bg-card)] border-[var(--border-subtle)] overflow-hidden">
+                            <button
+                                onClick={() => setShowInstructions(!showInstructions)}
+                                className={cn(
+                                    "w-full p-4 flex items-center justify-between hover:bg-[var(--accent)] transition-colors",
+                                    showInstructions ? "rounded-t-3xl" : "rounded-3xl"
+                                )}
+                            >
+                                <span className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                                    how to get these files
+                                </span>
+                                <ChevronDown 
+                                    className={cn(
+                                        "w-4 h-4 text-[var(--text-secondary)] transition-transform duration-200",
+                                        showInstructions && "rotate-180"
+                                    )}
+                                />
+                            </button>
+                            {showInstructions && (
+                                <div className="border-t border-[var(--border-subtle)]">
+                                    <CardContent className="pt-4 pb-6 space-y-4">
+                                        <ol className="space-y-3 text-sm text-[var(--text-secondary)]">
+                                        <li className="flex gap-3">
+                                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[var(--primary)] text-black font-bold flex items-center justify-center text-xs">1</span>
+                                            <div>
+                                                <p>go to <a href="https://accounts.snapchat.com" target="_blank" rel="noopener noreferrer" className="text-[var(--primary)] hover:underline inline-flex items-center gap-1">accounts.snapchat.com <ExternalLink className="w-3 h-3" /></a></p>
+                                            </div>
+                                        </li>
+                                        <li className="flex gap-3">
+                                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[var(--primary)] text-black font-bold flex items-center justify-center text-xs">2</span>
+                                            <div>
+                                                <p>click <strong className="text-[var(--text-primary)]">"My Data"</strong></p>
+                                            </div>
+                                        </li>
+                                        <li className="flex gap-3">
+                                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[var(--primary)] text-black font-bold flex items-center justify-center text-xs">3</span>
+                                            <div>
+                                                <p>select <strong className="text-[var(--text-primary)]">"Export your Memories"</strong> and <strong className="text-[var(--text-primary)]">"Export JSON Files"</strong></p>
+                                            </div>
+                                        </li>
+                                        <li className="flex gap-3">
+                                            <span className="flex-shrink-0 w-6 h-6 rounded-full bg-[var(--primary)] text-black font-bold flex items-center justify-center text-xs">4</span>
+                                            <div>
+                                                <p>download the <code className="text-[var(--text-primary)] font-mono text-xs bg-[var(--border-subtle)] px-1.5 py-0.5 rounded">mydata_....zip</code> file when ready (probably takes a few hours)</p>
+                                            </div>
+                                        </li>
+                                    </ol>
+                                    </CardContent>
+                                </div>
+                            )}
+                        </Card>
+                        <div className="flex-1">
+                            <Dropzone onFileSelect={handleFileSelect} />
+                        </div>
+                    </>
                 )
             )}
 

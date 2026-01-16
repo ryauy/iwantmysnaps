@@ -7,23 +7,45 @@ This document outlines the technical architecture of **iwantmysnaps**, detailing
 - **Framework**: [Next.js 16](https://nextjs.org/) (App Router)
 - **Language**: TypeScript
 - **Styling**: Tailwind CSS
+- **UI Components**: [Radix UI](https://www.radix-ui.com/) primitives (collapsible, label, progress, separator, switch, slot)
+- **Icons**: [Lucide React](https://lucide.dev/)
 - **Image Processing**: [Sharp](https://sharp.pixelplumbing.com/) - High-performance Node.js image processing.
+- **Video Processing**: [fluent-ffmpeg](https://github.com/fluent-ffmpeg/node-fluent-ffmpeg) - Video processing and transcoding.
 - **Metadata**: [ExifTool](https://exiftool.org/) (via `exiftool-vendored`) - Industry standard for reading/writing metadata.
-- **Zip Handling**: [yauzl](https://github.com/thejoshwolfe/yauzl) - Yet Another Unzip Library for non-blocking ZIP file reading.
+- **Zip Handling**: 
+  - [yauzl](https://github.com/thejoshwolfe/yauzl) - Yet Another Unzip Library for non-blocking ZIP file reading.
+  - [archiver](https://github.com/archiverjs/node-archiver) - Streaming zip archive creation.
 
 ## Project Structure
 
 The project is a standard Next.js application with a focus on local file processing APIs.
 
 - `app/`: Next.js application logic (UI and API routes).
+  - `api/upload/`: Handles file uploads (JSON, HTML, or ZIP) and creates session directories.
+  - `api/analyze/`: Analyzes uploaded files to extract memory statistics and validate structure.
   - `api/process/`: Core logic for the event stream processing.
-  - `components/`: React UI components.
+  - `api/download/`: Streams processed files as a ZIP archive for download.
+  - `components/`: React UI components (Dropzone, ConfigurationForm, ProgressDashboard, DownloadCard).
+  - `page.tsx`: Main application UI with multi-step workflow.
+- `components/ui/`: Reusable UI component library (button, card, input, label, progress, separator, switch).
 - `lib/`: Shared utility libraries.
   - `image-processing.ts`: Handles image merging using `sharp`.
   - `metadata.ts`: Handles EXIF writing using `exiftool-vendored`.
   - `queue.ts`: Concurrency control.
   - `zip.ts`: Optimized zip file handling.
   - `downloader.ts`: Stream-based file downloading.
+  - `utils.ts`: Utility functions (session validation, filename generation, URL parsing, SSE formatting).
+  - `utils.test.ts`: Unit tests for utility functions.
+
+## Application Workflow
+
+The application follows a multi-step workflow:
+
+1. **Upload** (`/api/upload`): User uploads a file (memories_history.json, HTML export, or ZIP backup). Creates a session directory and stores the file.
+2. **Analyze** (`/api/analyze`): Parses the uploaded file to extract memory statistics (total count, photos vs videos, size estimates) and validates structure.
+3. **Configure**: User sets processing options (timezone, limit, save location, organization preferences).
+4. **Process** (`/api/process`): Transforms memories through the processing pipeline with real-time progress updates via Server-Sent Events.
+5. **Download** (`/api/download`): Streams the processed files as a ZIP archive, or saves locally based on configuration.
 
 ## Processing Pipeline
 
