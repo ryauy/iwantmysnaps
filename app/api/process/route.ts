@@ -87,6 +87,8 @@ export async function GET(req: NextRequest) {
 
       let zipfile: yauzl.ZipFile | null = null;
       let zipIndex: Map<string, ZipIndexEntry> | null = null;
+      // cache created directories to avoid repetitive fs.ensureDir calls
+      const createdDirs = new Set<string>();
 
       try {
         // determine the full scope of what we want to process (limit applies here)
@@ -222,6 +224,7 @@ export async function GET(req: NextRequest) {
                 zipIndex,
                 saveLocal,
                 relativePath,
+                createdDirs,
                 onProgress: (status) => {
                     send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
                 }

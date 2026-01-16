@@ -30,6 +30,7 @@ interface ProcessContext {
   saveLocal: boolean;
   relativePath: string;
   onProgress: (status: string) => void;
+  createdDirs: Set<string>;
 }
 
 export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto: boolean }> {
@@ -44,7 +45,8 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         zipIndex, 
         saveLocal, 
         relativePath, 
-        onProgress 
+        onProgress,
+        createdDirs
     } = ctx;
 
     const type = mem['Media Type'];
@@ -59,8 +61,9 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
     const id = absoluteIndex.toString().padStart(5, '0');
     
     const targetDir = path.join(processedDir, relativePath);
-    if (targetDir !== processedDir) {
+    if (targetDir !== processedDir && !createdDirs.has(targetDir)) {
         await fs.ensureDir(targetDir);
+        createdDirs.add(targetDir);
     }
 
     const finalPath = path.join(targetDir, filename);
@@ -116,13 +119,24 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         try {
           await downloadFile(downloadLink, tempDownloadPath, method, downloadBody, headers);
         } catch (error) {
-          if (mediaDownloadUrl && fallbackLink && typeof fallbackLink === 'string' && 
-              error instanceof Error && error.message.includes('HTTP 500')) {
+          const isNetworkError = error instanceof Error && (
+            error.message.includes('HTTP 500') || 
+            error.message.includes('HTTP 502') || 
+            error.message.includes('HTTP 503') || 
+            error.message.includes('HTTP 504') || 
+            error.message.includes('ETIMEDOUT') || 
+            error.message.includes('ECONNRESET') ||
+            error.message.includes('Network error')
+          );
+
+          if (isNetworkError && mediaDownloadUrl && fallbackLink && typeof fallbackLink === 'string') {
             onProgress('Retrying Download');
             try {
+              // add a small delay before retry
+              await new Promise(resolve => setTimeout(resolve, 1000));
               await downloadFile(fallbackLink, tempDownloadPath, 'GET', undefined, headers);
             } catch (fallbackError) {
-              throw error; 
+              throw error; // throw original error to show what actually failed first
             }
           } else {
             throw error;
@@ -195,7 +209,10 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
     // copy to local if needed
     if (saveLocal) {
         const localTargetDir = path.join(localOutputDir, relativePath);
-        await fs.ensureDir(localTargetDir);
+        if (!createdDirs.has(localTargetDir)) {
+            await fs.ensureDir(localTargetDir);
+            createdDirs.add(localTargetDir);
+        }
         await fs.copy(finalPath, path.join(localTargetDir, filename));
     }
 

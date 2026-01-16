@@ -14,6 +14,7 @@ Snapchat exports often split your memories into disjointed files—separating th
 - **Metadata Restoration**: Writes the correct "Date Taken" and GPS location into the file's EXIF data.
   - *Result:* Photos appear in the correct chronological order in Apple Photos, Google Photos, etc.
 - **Smart Organization**: Sorts files into folders like `YYYY-MM` or `YYYY-MM-DD`.
+- **Robust Recovery**: Automatically retries failed downloads and handles network interruptions gracefully.
 - **Privacy First**: No cloud uploads. You run the server; you own the data.
 
 ## 🚀 Getting Started

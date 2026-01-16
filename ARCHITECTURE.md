@@ -64,9 +64,11 @@ The core functionality resides in the API (`/api/process`), which handles the tr
 The pipeline for each individual memory follows these steps:
 
 1.  **Resolution**: Determines the unique filename based on the memory's date (e.g., `2023-01-01_12-00-00.jpg`).
+    - *Optimization*: Caches created directory paths to minimize file system I/O when organizing thousands of files.
 2.  **Retrieval**:
     - *Strategy A*: Extracts directly from the uploaded backup ZIP if the file exists locally.
     - *Strategy B*: Downloads the raw file from Snapchat's AWS servers using the signed URL provided in the JSON data.
+      - *Robustness*: Implements automatic retries with backoff for network timeouts, 50x errors, and connection resets.
 3.  **Extraction**: If the source is a ZIP (common for memories with overlays), it unzips the container to separate the raw media (JPG/MP4) from the overlay (PNG).
 4.  **Compositing**: If an overlay exists, `sharp` is used to composite the transparent PNG overlay onto the base image.
 5.  **Metadata Injection**: Uses `exiftool` to write the original capture date and GPS coordinates into the file's EXIF tags. This ensures proper sorting in photo apps like Google Photos, Apple Photos, or iCloud.
