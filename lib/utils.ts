@@ -93,7 +93,9 @@ export function generateUniqueFilenames(memories: Record<string, any>[], timezon
         }
 
         const type = memory['Media Type'];
-        const ext = (type === 'Video' || type === 'VIDEO') ? 'mp4' : 'jpg';
+        const typeStr = typeof type === 'string' ? type.toLowerCase() : '';
+        const isVideo = typeStr.includes('video');
+        const ext = isVideo ? 'mp4' : 'jpg';
         filenames.push(`${filename}.${ext}`);
     }
     return filenames;

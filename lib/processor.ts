@@ -52,8 +52,10 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
     } = ctx;
 
     const type = mem['Media Type'];
-    const isPhoto = type === 'Image' || type === 'PHOTO';
-    const ext = (type === 'Video' || type === 'VIDEO') ? 'mp4' : 'jpg';
+    const typeStr = typeof type === 'string' ? type.toLowerCase() : '';
+    const isVideo = typeStr.includes('video');
+    const isPhoto = !isVideo;
+    const ext = isVideo ? 'mp4' : 'jpg';
     
     // prefer "media download url" (direct aws link) over "download link"
     const mediaDownloadUrl = mem['Media Download Url'];
