@@ -1,6 +1,6 @@
 'use client';
 
-import { Download, Package, AlertCircle, Trash2 } from 'lucide-react';
+import { Download, Package, AlertCircle, Trash2, Check } from 'lucide-react';
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useState } from 'react';
@@ -25,10 +25,12 @@ interface DownloadCardProps {
 export default function DownloadCard({ onDownload, isPreparing, errors = [], saveLocal = false, onStartOver, summary }: DownloadCardProps) {
   const [showAllErrors, setShowAllErrors] = useState(false);
   const [isCleaning, setIsCleaning] = useState(false);
+  const [isCleanedUp, setIsCleanedUp] = useState(false);
   const [hasDownloaded, setHasDownloaded] = useState(false);
   const hasErrors = errors.length > 0;
 
   const handleDownload = () => {
+    if (isCleanedUp) return;
     setHasDownloaded(true);
     onDownload?.();
   };
@@ -48,6 +50,7 @@ export default function DownloadCard({ onDownload, isPreparing, errors = [], sav
       
       const data = await res.json();
       if (data.success) {
+        setIsCleanedUp(true);
         alert(`Cleaned up ${data.deleted} session${data.deleted !== 1 ? 's' : ''}`);
       } else {
         alert('Cleanup failed: ' + (data.message || 'Unknown error'));
@@ -154,12 +157,17 @@ export default function DownloadCard({ onDownload, isPreparing, errors = [], sav
               <div className="grid gap-3 w-full">
                   <Button
                       onClick={handleDownload}
-                      disabled={isPreparing}
+                      disabled={isPreparing || isCleanedUp}
                       size="lg"
                       className="w-full h-16 text-lg font-bold shadow-lg hover:shadow-xl transition-all"
                   >
                       {isPreparing ? (
                       <>creating zip...</>
+                      ) : isCleanedUp ? (
+                      <>
+                          <Trash2 className="w-5 h-5 mr-3" />
+                          files cleaned up
+                      </>
                       ) : (
                       <>
                           <Download className="w-5 h-5 mr-3" />
@@ -177,13 +185,18 @@ export default function DownloadCard({ onDownload, isPreparing, errors = [], sav
                   </Button>
                   <Button
                       onClick={handleCleanup}
-                      disabled={isCleaning || isPreparing}
+                      disabled={isCleaning || isPreparing || isCleanedUp}
                       variant="outline"
                       size="sm"
                       className="w-full text-sm"
                   >
                       {isCleaning ? (
                       <>cleaning up...</>
+                      ) : isCleanedUp ? (
+                      <>
+                          <Check className="w-4 h-4 mr-2" />
+                          cleaned up
+                      </>
                       ) : (
                       <>
                           <Trash2 className="w-4 h-4 mr-2" />
@@ -196,12 +209,17 @@ export default function DownloadCard({ onDownload, isPreparing, errors = [], sav
               <>
                   <Button
                       onClick={handleDownload}
-                      disabled={isPreparing}
+                      disabled={isPreparing || isCleanedUp}
                       size="lg"
                       className="w-full h-16 text-lg font-bold shadow-lg hover:shadow-xl transition-all"
                   >
                       {isPreparing ? (
                       <>creating zip...</>
+                      ) : isCleanedUp ? (
+                      <>
+                          <Trash2 className="w-5 h-5 mr-3" />
+                          files cleaned up
+                      </>
                       ) : (
                       <>
                           <Download className="w-5 h-5 mr-3" />
@@ -212,7 +230,7 @@ export default function DownloadCard({ onDownload, isPreparing, errors = [], sav
 
                   <Button
                       onClick={handleCleanup}
-                      disabled={isCleaning || isPreparing || !hasDownloaded}
+                      disabled={isCleaning || isPreparing || !hasDownloaded || isCleanedUp}
                       variant="outline"
                       size="sm"
                       className="w-full text-sm"
@@ -220,6 +238,11 @@ export default function DownloadCard({ onDownload, isPreparing, errors = [], sav
                   >
                       {isCleaning ? (
                       <>cleaning up...</>
+                      ) : isCleanedUp ? (
+                      <>
+                          <Check className="w-4 h-4 mr-2" />
+                          cleaned up
+                      </>
                       ) : (
                       <>
                           <Trash2 className="w-4 h-4 mr-2" />

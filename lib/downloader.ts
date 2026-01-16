@@ -19,7 +19,7 @@ function isSafeUrl(urlStr: string): boolean {
   }
 }
 
-export async function downloadFile(url: string, destPath: string, method: string = 'GET', body?: string | Record<string, unknown>, headers?: Record<string, string>): Promise<void> {
+export async function downloadFile(url: string, destPath: string, method: string = 'GET', body?: string | Record<string, unknown>, headers?: Record<string, string>, signal?: AbortSignal): Promise<void> {
   if (!url || typeof url !== 'string') {
     throw new Error('URL must be a non-empty string');
   }
@@ -30,6 +30,16 @@ export async function downloadFile(url: string, destPath: string, method: string
 
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), config.downloadTimeoutMs);
+  
+  if (signal) {
+    if (signal.aborted) {
+        clearTimeout(timeoutId);
+        throw new Error('Aborted');
+    }
+    signal.addEventListener('abort', () => {
+        controller.abort();
+    }, { once: true });
+  }
 
   try {
     // add default headers for snapchat api requests
@@ -55,6 +65,9 @@ export async function downloadFile(url: string, destPath: string, method: string
     } catch (e) {
       clearTimeout(timeoutId);
       if (e instanceof Error && e.name === 'AbortError') {
+        if (signal?.aborted) {
+            throw new Error('Aborted');
+        }
         throw new Error(`Download timeout after ${config.downloadTimeoutMs / 1000}s: ${url.substring(0, 100)}`);
       }
       throw new Error(`Network error downloading ${url.substring(0, 100)}: ${e instanceof Error ? e.message : String(e)}`);

@@ -144,127 +144,133 @@ export async function GET(req: NextRequest) {
             }
         }
 
+        // prepare formatters outside the loop to save cpu
+        const formatOptions: Intl.DateTimeFormatOptions = {
+            timeZone: timezone || 'UTC',
+            year: 'numeric',
+            month: '2-digit',
+        };
+        const monthFormatter = new Intl.DateTimeFormat('en-CA', formatOptions);
+        const dayFormatter = new Intl.DateTimeFormat('en-CA', { ...formatOptions, day: '2-digit' });
+
+        // Push all tasks to the queue. p-limit controls concurrency.
+        // We use map instead of a for loop to create promises, but we don't await them immediately.
         const tasks = memoriesToProcess.map((memory: unknown, i: number) => {
-          return runInQueue(async () => {
-            if (req.signal.aborted) return;
+             return runInQueue(async () => {
+                if (req.signal.aborted) return;
 
-            const mem = memory as MemoryEntry;
-            const absoluteIndex = offset + i;
-            const filename = filenamesToProcess[i];
-            const dateStr = mem['Date'];
-            const type = mem['Media Type'];
+                const mem = memory as MemoryEntry;
+                const absoluteIndex = offset + i; // absolute index in the *total* list
+                const filename = filenamesToProcess[i];
+                const dateStr = mem['Date'];
+                const type = mem['Media Type'];
 
-            // validate required fields
-            if (!dateStr || typeof dateStr !== 'string') {
-              const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Date field`;
-              send({ type: 'error', message: errorMsg });
-              await saveError(errorMsg);
-              const count = incrementProcessed();
-              if (!req.signal.aborted) {
-                send({ type: 'progress', processed: count, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
-              }
-              return;
-            }
-            
-            if (!type || typeof type !== 'string') {
-              const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Media Type field`;
-              send({ type: 'error', message: errorMsg });
-              await saveError(errorMsg);
-              const count = incrementProcessed();
-              if (!req.signal.aborted) {
-                send({ type: 'progress', processed: count, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
-              }
-              return;
-            }
+                // validate required fields
+                if (!dateStr || typeof dateStr !== 'string') {
+                  const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Date field`;
+                  send({ type: 'error', message: errorMsg });
+                  await saveError(errorMsg);
+                  const count = incrementProcessed();
+                  if (!req.signal.aborted) {
+                    send({ type: 'progress', processed: count, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
+                  }
+                  return;
+                }
+                
+                if (!type || typeof type !== 'string') {
+                  const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Media Type field`;
+                  send({ type: 'error', message: errorMsg });
+                  await saveError(errorMsg);
+                  const count = incrementProcessed();
+                  if (!req.signal.aborted) {
+                    send({ type: 'progress', processed: count, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
+                  }
+                  return;
+                }
 
-            let dateObj = new Date(dateStr);
-            if (isNaN(dateObj.getTime())) {
-                dateObj = new Date();
-            }
+                let dateObj = new Date(dateStr);
+                if (isNaN(dateObj.getTime())) {
+                    dateObj = new Date();
+                }
 
-             // determine subfolders
-            let relativePath = '';
-            
-            const getFolderDate = (opts: Intl.DateTimeFormatOptions) => {
+                 // determine subfolders
+                let relativePath = '';
+                
+                const getFolderDate = (formatter: Intl.DateTimeFormat) => {
+                    try {
+                        return formatter.format(dateObj);
+                    } catch {
+                         const iso = dateObj.toISOString();
+                         // simple fallback
+                         if (formatter.resolvedOptions().day) return iso.slice(0, 10);
+                         return iso.slice(0, 7);
+                    }
+                };
+
+                if (organizeByMonth) {
+                    const monthFolder = getFolderDate(monthFormatter);
+                    relativePath = path.join(relativePath, monthFolder);
+                }
+
+                if (organizeByDay) {
+                    const dayFolder = getFolderDate(dayFormatter);
+                    relativePath = path.join(relativePath, dayFolder);
+                }
+
                 try {
-                    return new Intl.DateTimeFormat('en-CA', opts).format(dateObj);
-                } catch {
-                     const iso = dateObj.toISOString();
-                     if (opts.day) return iso.slice(0, 10);
-                     return iso.slice(0, 7);
+                  const result = await processMemoryItem({
+                    memory: mem,
+                    absoluteIndex,
+                    filename,
+                    tempDir,
+                    processedDir,
+                    localOutputDir,
+                    zipfile,
+                    zipIndex,
+                    saveLocal,
+                    relativePath,
+                    createdDirs,
+                    onProgress: (status) => {
+                        send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
+                    },
+                    signal: req.signal
+                  });
+
+                  // success - track type
+                  const count = incrementProcessed(result.isPhoto);
+                  if (!req.signal.aborted) {
+                       send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Done', photos: photosCount, videos: videosCount });
+                  }
+
+                } catch (err: unknown) {
+                  // skip error handling if aborted (expected when pausing)
+                  if (req.signal.aborted || (err instanceof Error && err.message === 'Aborted')) {
+                    return;
+                  }
+                  const errorMessage = err instanceof Error ? err.message : String(err);
+                  const fullError = `Failed ${filename}: ${errorMessage}`;
+                  send({ type: 'error', message: fullError });
+                  await saveError(fullError);
+                  // error - don't track type
+                  const count = incrementProcessed();
+                  if (!req.signal.aborted) {
+                       send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Error', photos: photosCount, videos: videosCount });
+                  }
                 }
-            };
-
-            const formatOptions: Intl.DateTimeFormatOptions = {
-                timeZone: timezone || 'UTC',
-                year: 'numeric',
-                month: '2-digit',
-            };
-
-            if (organizeByMonth) {
-                const monthFolder = getFolderDate(formatOptions);
-                relativePath = path.join(relativePath, monthFolder);
-            }
-
-            if (organizeByDay) {
-                const dayOptions = { ...formatOptions, day: '2-digit' } as const;
-                const dayFolder = getFolderDate(dayOptions);
-                relativePath = path.join(relativePath, dayFolder);
-            }
-
-            try {
-              const result = await processMemoryItem({
-                memory: mem,
-                absoluteIndex,
-                filename,
-                tempDir,
-                processedDir,
-                localOutputDir,
-                zipfile,
-                zipIndex,
-                saveLocal,
-                relativePath,
-                createdDirs,
-                onProgress: (status) => {
-                    send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
-                }
-              });
-
-              // success - track type
-              const count = incrementProcessed(result.isPhoto);
-              if (!req.signal.aborted) {
-                   send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Done', photos: photosCount, videos: videosCount });
-              }
-
-            } catch (err: unknown) {
-              // skip error handling if aborted (expected when pausing)
-              if (req.signal.aborted || (err instanceof Error && err.message === 'Aborted')) {
-                return;
-              }
-              const errorMessage = err instanceof Error ? err.message : String(err);
-              const fullError = `Failed ${filename}: ${errorMessage}`;
-              send({ type: 'error', message: fullError });
-              await saveError(fullError);
-              // error - don't track type
-              const count = incrementProcessed();
-              if (!req.signal.aborted) {
-                   send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Error', photos: photosCount, videos: videosCount });
-              }
-            }
-          }, req.signal);
+            }, req.signal);
         });
 
         try {
-          await Promise.all(tasks);
+            await Promise.all(tasks);
         } catch (error: unknown) {
-          // if aborted, just close gracefully - don't treat as error
-          if (req.signal.aborted || (error instanceof Error && error.message === 'Aborted')) {
-            if (zipfile) zipfile.close();
-            controller.close();
-            return;
-          }
-          // rethrow unexpected errors
-          throw error;
+              // if aborted, just close gracefully - don't treat as error
+              if (req.signal.aborted || (error instanceof Error && error.message === 'Aborted')) {
+                if (zipfile) zipfile.close();
+                controller.close();
+                return;
+              }
+              // rethrow unexpected errors
+              throw error;
         }
 
         // save final error list

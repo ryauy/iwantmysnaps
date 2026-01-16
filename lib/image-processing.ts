@@ -47,7 +47,7 @@ export async function mergeImages(mainPath: string, overlayPath: string, outputP
   }
 }
 
-export async function mergeVideos(videoPath: string, overlayPath: string, outputPath: string): Promise<void> {
+export async function mergeVideos(videoPath: string, overlayPath: string, outputPath: string, signal?: AbortSignal): Promise<void> {
   // fast fail if no ffmpeg
   const hasFfmpeg = await checkFfmpeg();
   if (!hasFfmpeg) {
@@ -63,7 +63,11 @@ export async function mergeVideos(videoPath: string, overlayPath: string, output
       return reject(new Error(`Overlay not found: ${overlayPath}`));
     }
 
-    ffmpeg(videoPath)
+    if (signal?.aborted) {
+        return reject(new Error('Aborted'));
+    }
+
+    const command = ffmpeg(videoPath)
       .input(overlayPath)
       .complexFilter([
         // Resize overlay to match video dimensions
@@ -78,11 +82,22 @@ export async function mergeVideos(videoPath: string, overlayPath: string, output
           '-c:a copy' // Copy audio without re-encoding if possible, or use aac
       ])
       .on('error', (err) => {
-        console.error('FFmpeg error:', err);
-        reject(err);
+        if (err.message.includes('SIGKILL')) {
+            reject(new Error('Aborted'));
+        } else {
+            console.error('FFmpeg error:', err);
+            reject(err);
+        }
       })
       .on('end', () => resolve())
       .save(outputPath);
+
+    if (signal) {
+        signal.addEventListener('abort', () => {
+            command.kill('SIGKILL');
+            reject(new Error('Aborted'));
+        });
+    }
   });
 }
 

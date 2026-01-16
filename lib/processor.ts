@@ -1,10 +1,10 @@
 import path from 'path';
 import fs from 'fs-extra';
 import yauzl from 'yauzl';
-import { extractEntry, extractIndividualZip, ZipIndexEntry } from '@/lib/zip';
+import { extractEntry, extractIndividualZip, ZipIndexEntry, isZipFile } from '@/lib/zip';
 import { extractIdFromUrl } from '@/lib/utils';
 import { downloadFile } from '@/lib/downloader';
-import { mergeImages, mergeVideos, processImage } from '@/lib/image-processing';
+import { mergeImages, mergeVideos } from '@/lib/image-processing';
 import { writeMetadata } from '@/lib/metadata';
 
 export interface MemoryEntry {
@@ -31,6 +31,7 @@ interface ProcessContext {
   relativePath: string;
   onProgress: (status: string) => void;
   createdDirs: Set<string>;
+  signal?: AbortSignal;
 }
 
 export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto: boolean }> {
@@ -46,7 +47,8 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         saveLocal, 
         relativePath, 
         onProgress,
-        createdDirs
+        createdDirs,
+        signal
     } = ctx;
 
     const type = mem['Media Type'];
@@ -117,7 +119,7 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         const fallbackLink = mediaDownloadUrl ? mem['Download Link'] : null;
         
         try {
-          await downloadFile(downloadLink, tempDownloadPath, method, downloadBody, headers);
+          await downloadFile(downloadLink, tempDownloadPath, method, downloadBody, headers, signal);
         } catch (error) {
           const isNetworkError = error instanceof Error && (
             error.message.includes('HTTP 500') || 
@@ -134,7 +136,7 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
             try {
               // add a small delay before retry
               await new Promise(resolve => setTimeout(resolve, 1000));
-              await downloadFile(fallbackLink, tempDownloadPath, 'GET', undefined, headers);
+              await downloadFile(fallbackLink, tempDownloadPath, 'GET', undefined, headers, signal);
             } catch (fallbackError) {
               throw error; // throw original error to show what actually failed first
             }
@@ -143,22 +145,12 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
           }
         }
         
-        // check if it is a zip (overlay case)
-        if (await fs.pathExists(tempDownloadPath)) { // sanity check
-            // Note: isZipFile from lib/zip should be used, but for simplicity here checking existence first
-             // ... actually, we need to import isZipFile from lib/zip
-        }
-        
-        // Dynamic import or passed dependency would be better for circular deps, 
-        // but simple import is fine here as lib/zip doesn't import processor.
     }
     
-    // We need isZipFile. I'll import it above.
-    const { isZipFile: checkZip } = await import('@/lib/zip');
-
     // Continuing download logic...
-    if (!mainEntry && await fs.pathExists(tempDownloadPath)) {
-         if (await checkZip(tempDownloadPath)) {
+    if (!mainEntry) {
+         if (signal?.aborted) throw new Error('Aborted');
+         if (await isZipFile(tempDownloadPath)) {
             onProgress('Unzipping');
             const extractionDir = path.join(tempDir, `${id}_extract`);
             await fs.ensureDir(extractionDir);
@@ -186,17 +178,22 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         onProgress('Merging');
         try {
             if (ext === 'mp4') {
-                await mergeVideos(tempMainPath, tempOverlayPath, finalPath);
+                await mergeVideos(tempMainPath, tempOverlayPath, finalPath, signal);
             } else {
                 await mergeImages(tempMainPath, tempOverlayPath, finalPath);
             }
         } catch (mergeErr) {
+            if (signal?.aborted || (mergeErr instanceof Error && mergeErr.message === 'Aborted')) {
+                throw mergeErr;
+            }
             console.warn(`Merge failed for ${filename}, falling back to original`, mergeErr);
             onProgress('Merge Failed (Copying)');
-            await processImage(tempMainPath, finalPath);
+            // move original to final path (much faster than copy)
+            await fs.move(tempMainPath, finalPath, { overwrite: true });
         }
     } else {
-        await processImage(tempMainPath, finalPath);
+        // no overlay - just move the file (instant rename)
+        await fs.move(tempMainPath, finalPath, { overwrite: true });
     }
 
     // metadata

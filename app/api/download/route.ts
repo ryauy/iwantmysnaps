@@ -18,7 +18,32 @@ export async function GET(req: NextRequest) {
   const processedDir = path.join(tempDir, 'processed');
 
   if (!fs.existsSync(processedDir)) {
-    return new NextResponse('Session processing not found', { status: 404 });
+    const html = `
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Session Not Found</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; background: #09090b; color: #fafafa; display: flex; height: 100vh; align-items: center; justify-content: center; margin: 0; }
+    .card { background: #18181b; padding: 3rem; border-radius: 1rem; border: 1px solid #27272a; max-width: 420px; text-align: center; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06); }
+    h1 { margin-top: 0; color: #fafafa; font-size: 1.5rem; letter-spacing: -0.025em; margin-bottom: 1rem; }
+    p { color: #a1a1aa; margin-bottom: 2rem; line-height: 1.5; }
+    a { display: inline-flex; align-items: center; justify-content: center; background: #fffc00; color: #000; padding: 0.75rem 1.5rem; text-decoration: none; border-radius: 0.5rem; font-weight: 600; font-size: 0.875rem; transition: opacity 0.2s; }
+    a:hover { opacity: 0.9; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Session Expired</h1>
+    <p>This download link is no longer valid. The session may have been cleaned up or expired.</p>
+    <a href="/">Start Over</a>
+  </div>
+</body>
+</html>`;
+    return new NextResponse(html, { 
+      status: 404,
+      headers: { 'Content-Type': 'text/html' }
+    });
   }
 
   // create a passthrough stream to pipe the zip content

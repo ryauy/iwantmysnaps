@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 interface ProgressState {
   processed: number;
@@ -38,16 +38,16 @@ export function useProcessing({ sessionId, config, onComplete }: UseProcessingPr
   });
   
   const [isStopped, setIsStopped] = useState(false);
-  const [abortController, setAbortController] = useState<AbortController | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   // cleanup on unmount
   useEffect(() => {
     return () => {
-      if (abortController) {
-        abortController.abort();
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
       }
     };
-  }, [abortController]);
+  }, []);
 
   // load errors from disk on mount/when sessionId changes
   useEffect(() => {
@@ -71,24 +71,24 @@ export function useProcessing({ sessionId, config, onComplete }: UseProcessingPr
   }, [sessionId]);
 
   const stopProcessing = useCallback(() => {
-    if (abortController) {
-      abortController.abort();
-      setAbortController(null);
-      setIsStopped(true);
-      setProgress(prev => ({ ...prev, status: 'stopped' }));
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
     }
-  }, [abortController]);
+    setIsStopped(true);
+    setProgress(prev => ({ ...prev, status: 'stopped' }));
+  }, []);
 
   const startProcessing = useCallback(async (offset: number = 0) => {
     // abort existing request if any
-    if (abortController) {
-      abortController.abort();
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
     }
     
     setIsStopped(false);
     
     const controller = new AbortController();
-    setAbortController(controller);
+    abortControllerRef.current = controller;
     
     const safeOffset = typeof offset === 'number' ? offset : 0;
     const url = `/api/process?sessionId=${sessionId}&timezone=${config.timezone}&limit=${config.limit}&saveLocal=${config.saveLocal}&organizeByMonth=${config.organizeByMonth}&organizeByDay=${config.organizeByDay}&offset=${safeOffset}&photosOffset=${progress.photos}&videosOffset=${progress.videos}`;
@@ -104,15 +104,21 @@ export function useProcessing({ sessionId, config, onComplete }: UseProcessingPr
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      let buffer = '';
 
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
 
         const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split('\n');
+        buffer += chunk;
+        
+        const lines = buffer.split('\n');
+        // keep the last part as it might be incomplete, unless the chunk ended with a newline
+        buffer = lines.pop() || ''; 
 
         for (const line of lines) {
+            if (line.trim() === '') continue;
             if (line.startsWith('data: ')) {
                 try {
                     const data = JSON.parse(line.slice(6));
@@ -128,7 +134,9 @@ export function useProcessing({ sessionId, config, onComplete }: UseProcessingPr
                             videos: data.videos !== undefined ? data.videos : prev.videos,
                         }));
                     } else if (data.type === 'complete') {
-                        setAbortController(null);
+                        if (abortControllerRef.current === controller) {
+                            abortControllerRef.current = null;
+                        }
                         onComplete?.();
                         return; // exit loop
                     } else if (data.type === 'error') {
@@ -150,9 +158,11 @@ export function useProcessing({ sessionId, config, onComplete }: UseProcessingPr
             console.error('Processing error:', err);
         }
     } finally {
-        setAbortController(null);
+        if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+        }
     }
-  }, [sessionId, config, abortController, progress.photos, progress.videos, onComplete]);
+  }, [sessionId, config, progress.photos, progress.videos, onComplete]);
 
   return {
     progress,
