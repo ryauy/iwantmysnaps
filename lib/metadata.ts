@@ -33,15 +33,33 @@ export async function writeMetadata(filePath: string, dateStr: string, locationS
       FileModifyDate: exifDate, // Also update the file system modification time
     };
 
-    // parse location "latitude, longitude"
+    // parse location - handles both "lat, lon" and "Latitude, Longitude: lat, lon" formats
     if (locationStr && typeof locationStr === 'string' && locationStr.includes(',')) {
       try {
-        const [lat, lon] = locationStr.split(',').map(s => parseFloat(s.trim()));
-        if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
-          tags.GPSLatitude = lat;
-          tags.GPSLongitude = lon;
+        // extract coordinates from "Latitude, Longitude: lat, lon" format if present
+        const coordMatch = locationStr.match(/(-?\d+\.?\d*),\s*(-?\d+\.?\d*)$/);
+        if (coordMatch) {
+          const lat = parseFloat(coordMatch[1]);
+          const lon = parseFloat(coordMatch[2]);
+          if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+            tags.GPSLatitude = lat;
+            tags.GPSLongitude = lon;
+          } else {
+            console.warn(`Invalid GPS coordinates: ${locationStr}`);
+          }
         } else {
-          console.warn(`Invalid GPS coordinates: ${locationStr}`);
+          // fallback to original parsing for simple "lat, lon" format
+          const parts = locationStr.split(',').map(s => parseFloat(s.trim()));
+          if (parts.length >= 2) {
+            const lat = parts[0];
+            const lon = parts[1];
+            if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+              tags.GPSLatitude = lat;
+              tags.GPSLongitude = lon;
+            } else {
+              console.warn(`Invalid GPS coordinates: ${locationStr}`);
+            }
+          }
         }
       } catch (e) {
         console.warn(`Failed to parse location: ${locationStr}`, e);

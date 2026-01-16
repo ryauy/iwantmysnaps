@@ -109,7 +109,7 @@ export default function ConfigurationForm({
                             <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--accent)]/50 border border-transparent">
                                 <div className="space-y-0.5">
                                     <span className="text-sm font-bold">group by day</span>
-                                    <p className="text-xs text-[var(--text-secondary)]">daily folders</p>
+                                    <p className="text-xs text-[var(--text-secondary)]">e.g. 2023-01-01</p>
                                 </div>
                                 <Switch
                                     checked={config.organizeByDay}

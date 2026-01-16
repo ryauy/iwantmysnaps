@@ -8,6 +8,7 @@ import DownloadCard from './components/DownloadCard';
 import { Loader2, ChevronDown, ExternalLink, Ghost } from 'lucide-react';
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
+import { useProcessing } from './hooks/useProcessing';
 
 type Step = 'upload' | 'config' | 'processing' | 'download';
 
@@ -29,7 +30,18 @@ export default function Home() {
     organizeByMonth: false,
     organizeByDay: false,
   });
-  const [isStopped, setIsStopped] = useState(false);
+  const [sessionId, setSessionId] = useState<string>('');
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [showInstructions, setShowInstructions] = useState(false);
+  const [isCleaning, setIsCleaning] = useState(false);
+
+  // use custom hook for processing logic
+  const { progress, isStopped, startProcessing, stopProcessing } = useProcessing({
+    sessionId,
+    config,
+    onComplete: () => setStep('download')
+  });
 
   useEffect(() => {
     try {
@@ -39,21 +51,6 @@ export default function Home() {
       console.warn('Could not detect timezone', e);
     }
   }, []);
-
-  const [progress, setProgress] = useState({
-    processed: 0,
-    total: 0,
-    currentFile: '',
-    status: 'idle',
-    errors: [] as string[],
-    photos: 0,
-    videos: 0,
-  });
-  const [sessionId, setSessionId] = useState<string>('');
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [isUploading, setIsUploading] = useState(false);
-  const [showInstructions, setShowInstructions] = useState(false);
-  const [isCleaning, setIsCleaning] = useState(false);
 
   const handleFileSelect = async (selectedFile: File) => {
     setIsUploading(true);
@@ -101,99 +98,41 @@ export default function Home() {
     }
   };
 
-  const [eventSource, setEventSource] = useState<EventSource | null>(null);
-
-  // cleanup EventSource on unmount or when step changes away from processing
-  useEffect(() => {
-    return () => {
-      if (eventSource) {
-        eventSource.close();
-        setEventSource(null);
-      }
-    };
-  }, [eventSource]);
-
-  // load errors from disk on mount if sessionId exists
-  useEffect(() => {
-    const loadErrors = async () => {
-      if (!sessionId || step !== 'download') return;
-      
-      try {
-        const res = await fetch(`/api/errors?sessionId=${sessionId}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.errors && Array.isArray(data.errors)) {
-            setProgress(prev => ({ ...prev, errors: data.errors }));
-          }
-        }
-      } catch (e) {
-        console.warn('Failed to load errors:', e);
-      }
-    };
-    
-    loadErrors();
-  }, [sessionId, step]);
-
-  const startProcessing = (offset: number = 0) => {
-    // close existing EventSource if any
-    if (eventSource) {
-      eventSource.close();
-      setEventSource(null);
-    }
-    
-    setStep('processing');
-    setIsStopped(false);
-    
-    const safeOffset = typeof offset === 'number' ? offset : 0;
-    
-    const es = new EventSource(
-      `/api/process?sessionId=${sessionId}&timezone=${config.timezone}&limit=${config.limit}&saveLocal=${config.saveLocal}&organizeByMonth=${config.organizeByMonth}&organizeByDay=${config.organizeByDay}&offset=${safeOffset}`
-    );
-    setEventSource(es);
-
-    es.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.type === 'progress') {
-        setProgress((prev) => ({
-          ...prev,
-          processed: data.processed,
-          total: data.total,
-          currentFile: data.currentFile,
-          status: data.status,
-          photos: data.photos !== undefined ? data.photos : prev.photos,
-          videos: data.videos !== undefined ? data.videos : prev.videos,
-        }));
-      } else if (data.type === 'complete') {
-        es.close();
-        setEventSource(null);
-        setStep('download');
-      } else if (data.type === 'error') {
-        setProgress((prev) => ({
-          ...prev,
-          errors: [...prev.errors, data.message],
-        }));
-      }
-    };
-
-    es.onerror = () => {
-      es.close();
-      setEventSource(null);
-    };
-  };
-
-  const stopProcessing = () => {
-      if (eventSource) {
-          eventSource.close();
-          setEventSource(null);
-          setIsStopped(true);
-          setProgress(prev => ({ ...prev, status: 'stopped' }));
-      }
+  const handleStartProcessing = (offset: number = 0) => {
+      setStep('processing');
+      startProcessing(offset);
   };
 
   const handleDownload = async () => {
     setIsDownloading(true);
     window.location.href = `/api/download?sessionId=${sessionId}`;
     setTimeout(() => setIsDownloading(false), 3000);
+  };
+
+  const handleCleanup = async () => {
+    if (!confirm('If you already have your downloaded files, you can safely remove the temporary files made during processing to free up disk space. Continue?')) {
+      return;
+    }
+
+    setIsCleaning(true);
+    try {
+      const res = await fetch('/api/cleanup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ cleanupAll: true }),
+      });
+      
+      const data = await res.json();
+      if (data.success) {
+        alert(`Cleaned up ${data.deleted} session${data.deleted !== 1 ? 's' : ''}`);
+      } else {
+        alert('Cleanup failed: ' + (data.message || 'Unknown error'));
+      }
+    } catch (error) {
+      alert('Cleanup failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    } finally {
+      setIsCleaning(false);
+    }
   };
 
   const steps = ['upload', 'config', 'processing', 'download'];
@@ -338,7 +277,7 @@ export default function Home() {
                 <ConfigurationForm
                     config={config}
                     setConfig={setConfig}
-                    onStart={() => startProcessing(0)}
+                    onStart={() => handleStartProcessing(0)}
                     analysis={analysis}
                 />
             )}
@@ -348,7 +287,7 @@ export default function Home() {
                     progress={progress} 
                     onStop={stopProcessing}
                     isStopped={isStopped}
-                    onContinue={() => startProcessing(progress.processed)}
+                    onContinue={() => handleStartProcessing(progress.processed)}
                     onDownload={() => setStep('download')}
                 />
             )}

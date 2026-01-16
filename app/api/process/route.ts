@@ -4,23 +4,10 @@ import os from 'os';
 import fs from 'fs-extra';
 import yauzl from 'yauzl';
 import { runInQueue } from '@/lib/queue';
-import { downloadFile } from '@/lib/downloader';
-import { mergeImages, mergeVideos, processImage, checkFfmpeg } from '@/lib/image-processing';
-import { writeMetadata } from '@/lib/metadata';
-import { indexZip, getZipFile, extractEntry, isZipFile, extractIndividualZip, ZipIndexEntry } from '@/lib/zip';
-import { formatSSE, extractIdFromUrl, generateUniqueFilenames, isValidSessionId } from '@/lib/utils';
-
-// define memory entry interface for type safety
-interface MemoryEntry {
-  'Date': string;
-  'Media Type': string;
-  'Location'?: string;
-  'Download Link'?: string;
-  'Media Download Url'?: string;
-  'Download Request Body'?: string | Record<string, unknown>;
-  'Headers'?: Record<string, string>;
-  [key: string]: unknown;
-}
+import { checkFfmpeg } from '@/lib/image-processing';
+import { indexZip, getZipFile, isZipFile, ZipIndexEntry } from '@/lib/zip';
+import { formatSSE, generateUniqueFilenames, isValidSessionId } from '@/lib/utils';
+import { processMemoryItem, MemoryEntry } from '@/lib/processor';
 
 export async function GET(req: NextRequest) {
   const searchParams = req.nextUrl.searchParams;
@@ -30,6 +17,10 @@ export async function GET(req: NextRequest) {
   const limit = limitParam ? parseInt(limitParam) : null;
   const offsetParam = searchParams.get('offset');
   const offset = offsetParam ? parseInt(offsetParam) : 0;
+  const photosOffsetParam = searchParams.get('photosOffset');
+  const photosOffset = photosOffsetParam ? parseInt(photosOffsetParam) : 0;
+  const videosOffsetParam = searchParams.get('videosOffset');
+  const videosOffset = videosOffsetParam ? parseInt(videosOffsetParam) : 0;
   const saveLocal = searchParams.get('saveLocal') === 'true';
   const organizeByMonth = searchParams.get('organizeByMonth') === 'true';
   const organizeByDay = searchParams.get('organizeByDay') === 'true';
@@ -67,7 +58,19 @@ export async function GET(req: NextRequest) {
   const stream = new ReadableStream({
     async start(controller) {
       const send = (data: unknown) => {
-        controller.enqueue(encoder.encode(formatSSE(data)));
+        // check if controller is closed or request is aborted
+        if (req.signal.aborted || controller.desiredSize === null) {
+          return;
+        }
+        try {
+          controller.enqueue(encoder.encode(formatSSE(data)));
+        } catch (err) {
+          // controller already closed, ignore
+          if (err instanceof TypeError && err.message.includes('closed')) {
+            return;
+          }
+          throw err;
+        }
       };
 
       const errorsPath = path.join(tempDir, 'errors.json');
@@ -99,8 +102,8 @@ export async function GET(req: NextRequest) {
 
         // use atomic counter to avoid race conditions
         let processedCount = offset;
-        let photosCount = 0;
-        let videosCount = 0;
+        let photosCount = photosOffset;
+        let videosCount = videosOffset;
         const incrementProcessed = (isPhoto?: boolean) => {
           const count = ++processedCount;
           if (isPhoto === true) photosCount++;
@@ -143,14 +146,12 @@ export async function GET(req: NextRequest) {
           return runInQueue(async () => {
             if (req.signal.aborted) return;
 
-            // type guard for memory entry
             const mem = memory as MemoryEntry;
             const absoluteIndex = offset + i;
+            const filename = filenamesToProcess[i];
             const dateStr = mem['Date'];
             const type = mem['Media Type'];
-            const isPhoto = type === 'Image' || type === 'PHOTO';
-            const isVideo = type === 'Video' || type === 'VIDEO';
-            
+
             // validate required fields
             if (!dateStr || typeof dateStr !== 'string') {
               const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Date field`;
@@ -173,32 +174,19 @@ export async function GET(req: NextRequest) {
               }
               return;
             }
-            
+
             let dateObj = new Date(dateStr);
             if (isNaN(dateObj.getTime())) {
-              send({ type: 'error', message: `Memory ${absoluteIndex + 1}: Invalid date format, using current date` });
-              dateObj = new Date();
+                dateObj = new Date();
             }
-            
-            // prefer "media download url" (direct aws link) over "download link" (app.snapchat.com link which might 405)
-            const mediaDownloadUrl = mem['Media Download Url'];
-            const downloadLink = mediaDownloadUrl || mem['Download Link'];
 
-            const idFromUrl = extractIdFromUrl(downloadLink) || extractIdFromUrl(mem['Download Link']);
-            
-            // use pre-calculated filename
-            const filename = filenamesToProcess[i];
-            const id = absoluteIndex.toString().padStart(5, '0'); // Still use ID for safe temp files
-            const ext = (type === 'Video' || type === 'VIDEO') ? 'mp4' : 'jpg';
-            
-            // determine subfolders
+             // determine subfolders
             let relativePath = '';
             
             const getFolderDate = (opts: Intl.DateTimeFormatOptions) => {
                 try {
                     return new Intl.DateTimeFormat('en-CA', opts).format(dateObj);
                 } catch {
-                     // Fallback
                      const iso = dateObj.toISOString();
                      if (opts.day) return iso.slice(0, 10);
                      return iso.slice(0, 7);
@@ -222,138 +210,34 @@ export async function GET(req: NextRequest) {
                 relativePath = path.join(relativePath, dayFolder);
             }
 
-            const targetDir = path.join(processedDir, relativePath);
-            if (targetDir !== processedDir) {
-                await fs.ensureDir(targetDir);
-            }
-
-            const finalPath = path.join(targetDir, filename);
-            const tempMainPath = path.join(tempDir, `${id}_main.${ext}`);
-            const tempOverlayPath = path.join(tempDir, `${id}_overlay.png`);
-            
-            // new: temp path for initial download (could be zip or media)
-            const tempDownloadPath = path.join(tempDir, `${id}_download_raw`);
-
-            send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Processing' });
-
             try {
-              let hasOverlay = false;
-              let mainEntry = null;
-              let overlayEntry = null;
-
-              // 1. try to find in input zip first (if uploaded a backup zip)
-              if (zipIndex && idFromUrl && zipIndex.has(idFromUrl)) {
-                  const record = zipIndex.get(idFromUrl);
-                  if (record) {
-                    mainEntry = record.main || null;
-                    overlayEntry = record.overlay || null;
-                  }
-              }
-
-              if (mainEntry && zipfile) {
-                  // extract from backup zip
-                  send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Extracting' });
-                  await extractEntry(zipfile, mainEntry, tempMainPath);
-                  
-                  if (overlayEntry) {
-                      try {
-                          await extractEntry(zipfile, overlayEntry, tempOverlayPath);
-                          hasOverlay = true;
-                      } catch { /* ignore */ }
-                  }
-              } else {
-                  // 2. fallback to download (individual link)
-                  if (!downloadLink || typeof downloadLink !== 'string') {
-                    throw new Error('No download link available and not found in ZIP');
-                  }
-                  
-                  // validate URL format
-                  try {
-                    new URL(downloadLink);
-                  } catch {
-                    throw new Error(`Invalid download URL format: ${downloadLink.substring(0, 50)}...`);
-                  }
-                  
-                  send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Downloading' });
-                  
-                  const downloadBody = mem['Download Request Body'];
-                  const method = downloadBody ? 'POST' : 'GET';
-                  const headers = mem['Headers'];
-
-                  // download to generic temp file first
-                  await downloadFile(downloadLink, tempDownloadPath, method, downloadBody, headers);
-                  
-                  // check if it is a zip (overlay case)
-                  if (await isZipFile(tempDownloadPath)) {
-                      send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Unzipping' });
-                      const extractionDir = path.join(tempDir, `${id}_extract`);
-                      await fs.ensureDir(extractionDir);
-                      
-                      const { mainPath: extractedMain, overlayPath: extractedOverlay } = await extractIndividualZip(tempDownloadPath, extractionDir);
-                      
-                      if (extractedMain) {
-                          await fs.move(extractedMain, tempMainPath, { overwrite: true });
-                          if (extractedOverlay) {
-                              await fs.move(extractedOverlay, tempOverlayPath, { overwrite: true });
-                              hasOverlay = true;
-                          }
-                      } else {
-                          // fallback: rename raw to main if extraction failed? no, raw is zip.
-                          throw new Error('Downloaded zip contained no recognized media');
-                      }
-                      
-                      // cleanup extraction dir
-                      await fs.remove(extractionDir);
-                  } else {
-                      // it's a direct file
-                      await fs.move(tempDownloadPath, tempMainPath, { overwrite: true });
-                  }
-                  
-                  // cleanup raw download
-                  await fs.remove(tempDownloadPath);
-              }
-
-              // merge or copy
-              if (hasOverlay) {
-                  send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Merging' });
-                  try {
-                      if (ext === 'mp4') {
-                          await mergeVideos(tempMainPath, tempOverlayPath, finalPath);
-                      } else {
-                          await mergeImages(tempMainPath, tempOverlayPath, finalPath);
-                      }
-                  } catch (mergeErr) {
-                      console.warn(`Merge failed for ${filename}, falling back to original`, mergeErr);
-                      send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Merge Failed (Copying)' });
-                      await processImage(tempMainPath, finalPath);
-                  }
-              } else {
-                  await processImage(tempMainPath, finalPath);
-              }
-
-              // metadata
-              send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Tagging' });
-              const location = mem['Location'];
-              await writeMetadata(finalPath, dateObj.toISOString(), typeof location === 'string' ? location : undefined);
-
-              // copy to local if needed
-              if (saveLocal) {
-                  const localTargetDir = path.join(localOutputDir, relativePath);
-                  await fs.ensureDir(localTargetDir);
-                  await fs.copy(finalPath, path.join(localTargetDir, filename));
-              }
-
-              // cleanup temp files
-              await fs.remove(tempMainPath);
-              if (hasOverlay) await fs.remove(tempOverlayPath);
+              const result = await processMemoryItem({
+                memory: mem,
+                absoluteIndex,
+                filename,
+                tempDir,
+                processedDir,
+                localOutputDir,
+                zipfile,
+                zipIndex,
+                saveLocal,
+                relativePath,
+                onProgress: (status) => {
+                    send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
+                }
+              });
 
               // success - track type
-              const count = incrementProcessed(isPhoto);
+              const count = incrementProcessed(result.isPhoto);
               if (!req.signal.aborted) {
                    send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Done', photos: photosCount, videos: videosCount });
               }
 
             } catch (err: unknown) {
+              // skip error handling if aborted (expected when pausing)
+              if (req.signal.aborted || (err instanceof Error && err.message === 'Aborted')) {
+                return;
+              }
               const errorMessage = err instanceof Error ? err.message : String(err);
               const fullError = `Failed ${filename}: ${errorMessage}`;
               send({ type: 'error', message: fullError });
@@ -367,7 +251,18 @@ export async function GET(req: NextRequest) {
           }, req.signal);
         });
 
-        await Promise.all(tasks);
+        try {
+          await Promise.all(tasks);
+        } catch (error: unknown) {
+          // if aborted, just close gracefully - don't treat as error
+          if (req.signal.aborted || (error instanceof Error && error.message === 'Aborted')) {
+            if (zipfile) zipfile.close();
+            controller.close();
+            return;
+          }
+          // rethrow unexpected errors
+          throw error;
+        }
 
         // save final error list
         await fs.writeJson(errorsPath, errorList);
@@ -377,9 +272,12 @@ export async function GET(req: NextRequest) {
         controller.close();
 
       } catch (error: unknown) {
-        console.error('Process error:', error);
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        send({ type: 'error', message: 'Fatal processing error: ' + errorMessage });
+        // skip logging if aborted (expected when pausing)
+        if (!req.signal.aborted && !(error instanceof Error && error.message === 'Aborted')) {
+          console.error('Process error:', error);
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          send({ type: 'error', message: 'Fatal processing error: ' + errorMessage });
+        }
         if (zipfile) zipfile.close();
         controller.close();
       }

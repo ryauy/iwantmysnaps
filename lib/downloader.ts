@@ -32,9 +32,14 @@ export async function downloadFile(url: string, destPath: string, method: string
   const timeoutId = setTimeout(() => controller.abort(), config.downloadTimeoutMs);
 
   try {
+    // add default headers for snapchat api requests
+    const defaultHeaders: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 14_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Snapchat/10.0.0',
+    };
+    
     const options: RequestInit = {
       method,
-      headers: headers || {},
+      headers: { ...defaultHeaders, ...(headers || {}) },
       signal: controller.signal,
     };
 
