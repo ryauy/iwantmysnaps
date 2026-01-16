@@ -1,6 +1,7 @@
 import fs from 'fs-extra';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { config } from './config';
 
 function isSafeUrl(urlStr: string): boolean {
   try {
@@ -19,12 +20,16 @@ function isSafeUrl(urlStr: string): boolean {
 }
 
 export async function downloadFile(url: string, destPath: string, method: string = 'GET', body?: string | Record<string, unknown>, headers?: Record<string, string>): Promise<void> {
+  if (!url || typeof url !== 'string') {
+    throw new Error('URL must be a non-empty string');
+  }
+
   if (!isSafeUrl(url)) {
-    throw new Error('Invalid or unsafe URL');
+    throw new Error(`Invalid or unsafe URL: ${url.substring(0, 100)}`);
   }
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 30000); // 30s connection timeout
+  const timeoutId = setTimeout(() => controller.abort(), config.downloadTimeoutMs);
 
   try {
     const options: RequestInit = {
@@ -39,15 +44,24 @@ export async function downloadFile(url: string, destPath: string, method: string
       (options.headers as Record<string, string>)['Content-Type'] = 'application/x-www-form-urlencoded'; 
     }
 
-    const response = await fetch(url, options);
+    let response: Response;
+    try {
+      response = await fetch(url, options);
+    } catch (e) {
+      clearTimeout(timeoutId);
+      if (e instanceof Error && e.name === 'AbortError') {
+        throw new Error(`Download timeout after ${config.downloadTimeoutMs / 1000}s: ${url.substring(0, 100)}`);
+      }
+      throw new Error(`Network error downloading ${url.substring(0, 100)}: ${e instanceof Error ? e.message : String(e)}`);
+    }
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      throw new Error(`Failed to download ${url}: ${response.status} ${response.statusText}`);
+      throw new Error(`HTTP ${response.status} ${response.statusText}: ${url.substring(0, 100)}`);
     }
 
     if (!response.body) {
-      throw new Error(`No body in response from ${url}`);
+      throw new Error(`Empty response body from ${url.substring(0, 100)}`);
     }
 
     const fileStream = fs.createWriteStream(destPath);
@@ -56,6 +70,12 @@ export async function downloadFile(url: string, destPath: string, method: string
     await pipeline(Readable.fromWeb(response.body), fileStream);
   } catch (error) {
     clearTimeout(timeoutId);
+    // cleanup partial download on error
+    try {
+      await fs.remove(destPath);
+    } catch {
+      // ignore cleanup errors
+    }
     throw error;
   }
 }

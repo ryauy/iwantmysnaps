@@ -32,11 +32,21 @@ function parseMemories(json: unknown): MemoryEntry[] {
             memories = obj[key];
         }
     }
-    return memories;
+    
+    // validate that memories are actually valid entries
+    return memories.filter((m): m is MemoryEntry => {
+        if (!m || typeof m !== 'object') return false;
+        return typeof m['Date'] === 'string' && typeof m['Media Type'] === 'string';
+    });
 }
 
 function parseHtmlMemories(html: string): MemoryEntry[] {
     const memories: MemoryEntry[] = [];
+    
+    if (!html || typeof html !== 'string') {
+        return memories;
+    }
+    
     // regex to match table rows. 
     // matches: <td>date</td><td>type</td><td>location</td><td>...downloadmemories('url'...
     const rowRegex = /<tr>\s*<td>(.*?)<\/td>\s*<td>(.*?)<\/td>\s*<td>(.*?)<\/td>\s*<td>.*?downloadMemories\('([^']+)'/g;
@@ -44,10 +54,16 @@ function parseHtmlMemories(html: string): MemoryEntry[] {
     let match;
     while ((match = rowRegex.exec(html)) !== null) {
         const [, date, type, location, url] = match;
+        
+        // validate required fields
+        if (!date || !type || !url) {
+            continue; // skip invalid rows
+        }
+        
         memories.push({
             'Date': date.trim(),
             'Media Type': type.trim(),
-            'Location': location.replace('Latitude, Longitude: ', '').trim(),
+            'Location': location ? location.replace('Latitude, Longitude: ', '').trim() : '',
             'Download Link': url.trim(),
             'Headers': { 'X-Snap-Route-Tag': 'mem-dmd' } // As seen in the HTML source
         });
@@ -74,9 +90,15 @@ async function extractMemoriesFromZip(zipPath: string): Promise<MemoryEntry[]> {
                     try {
                         const buffer = await readEntryToBuffer(zipfile, entry);
                         const content = buffer.toString('utf8');
-                        resolve(parseMemories(JSON.parse(content)));
+                        let parsed: unknown;
+                        try {
+                            parsed = JSON.parse(content);
+                        } catch (e) {
+                            return reject(new Error('memories_history.json contains invalid JSON'));
+                        }
+                        resolve(parseMemories(parsed));
                     } catch (e) {
-                        reject(e);
+                        reject(e instanceof Error ? e : new Error('Failed to extract memories from zip'));
                     }
                 } else if (entry.fileName.endsWith('memories_history.html')) {
                     found = true;
@@ -85,7 +107,7 @@ async function extractMemoriesFromZip(zipPath: string): Promise<MemoryEntry[]> {
                         const content = buffer.toString('utf8');
                         resolve(parseHtmlMemories(content));
                     } catch (e) {
-                        reject(e);
+                        reject(e instanceof Error ? e : new Error('Failed to extract memories from HTML in zip'));
                     }
                 } else {
                     zipfile.readEntry();
@@ -106,9 +128,15 @@ async function extractMemoriesFromZip(zipPath: string): Promise<MemoryEntry[]> {
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch (e) {
+      return NextResponse.json({ error: 'Invalid JSON in request body' }, { status: 400 });
+    }
+    
     let memories: MemoryEntry[] = [];
-    let sessionId = body.sessionId; // If provided from upload step
+    let sessionId = (body as Record<string, unknown>)?.sessionId as string | undefined;
     let fromZip = false;
 
     if (sessionId) {
@@ -135,15 +163,31 @@ export async function POST(req: Request) {
                 return NextResponse.json({ error: 'Could not find memories_history.json or .html in the ZIP file.' }, { status: 400 });
             }
         } else if (await fs.pathExists(jsonPath)) {
-             memories = await fs.readJson(jsonPath);
+             try {
+                 const jsonData = await fs.readJson(jsonPath);
+                 if (!Array.isArray(jsonData)) {
+                     return NextResponse.json({ error: 'Invalid memories.json format: expected array' }, { status: 400 });
+                 }
+                 memories = jsonData;
+             } catch (e) {
+                 return NextResponse.json({ error: 'Failed to parse memories.json file' }, { status: 400 });
+             }
         } else if (await fs.pathExists(jsonHistoryPath)) {
-             memories = parseMemories(await fs.readJson(jsonHistoryPath));
-             await fs.writeJson(jsonPath, memories);
+             try {
+                 const jsonData = await fs.readJson(jsonHistoryPath);
+                 memories = parseMemories(jsonData);
+                 await fs.writeJson(jsonPath, memories);
+             } catch (e) {
+                 return NextResponse.json({ error: 'Failed to parse memories_history.json file' }, { status: 400 });
+             }
         } else if (await fs.pathExists(htmlPath)) {
-             const html = await fs.readFile(htmlPath, 'utf-8');
-             memories = parseHtmlMemories(html);
-             // save as json for consistency
-             await fs.writeJson(jsonPath, memories);
+             try {
+                 const html = await fs.readFile(htmlPath, 'utf-8');
+                 memories = parseHtmlMemories(html);
+                 await fs.writeJson(jsonPath, memories);
+             } catch (e) {
+                 return NextResponse.json({ error: 'Failed to parse memories.html file' }, { status: 400 });
+             }
         }
     } else {
         // direct json content (legacy/fallback)
@@ -179,6 +223,7 @@ export async function POST(req: Request) {
 
   } catch (error) {
     console.error('Analysis error:', error);
-    return NextResponse.json({ error: 'Failed to analyze JSON' }, { status: 500 });
+    const errorMessage = error instanceof Error ? error.message : 'Unknown error';
+    return NextResponse.json({ error: `Failed to analyze: ${errorMessage}` }, { status: 500 });
   }
 }

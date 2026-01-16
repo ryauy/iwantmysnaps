@@ -100,30 +100,31 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
           <Card className="border-red-200 bg-red-50 dark:bg-red-900/20">
               <CardContent className="p-4 flex items-start gap-3">
                   <AlertCircle className="w-5 h-5 text-red-600 dark:text-red-400 mt-0.5 shrink-0" />
-                  <div className="flex-1 space-y-1">
+                  <div className="flex-1 space-y-1 min-w-0">
                       <p className="font-bold text-red-700 dark:text-red-300 text-sm">
                           {progress.errors.length} issue{progress.errors.length !== 1 ? 's' : ''} encountered
                       </p>
-                      {!showAllErrors && (
-                          <p className="text-xs text-red-600/80 dark:text-red-400/80 truncate">
-                              last error: {progress.errors[progress.errors.length - 1]}
+                      <div className="mt-2 space-y-1 max-h-32 overflow-y-auto pr-2">
+                        {showAllErrors ? (
+                          progress.errors.map((e, i) => (
+                            <p key={i} className="text-xs text-red-600/80 dark:text-red-400/80 border-l-2 border-red-300 pl-2 break-words break-all">
+                              {e}
+                            </p>
+                          ))
+                        ) : (
+                          <p className="text-xs text-red-600/80 dark:text-red-400/80 border-l-2 border-red-300 pl-2 break-words break-all">
+                            {progress.errors[progress.errors.length - 1]}
                           </p>
+                        )}
+                      </div>
+                      {progress.errors.length > 1 && (
+                        <button 
+                          onClick={() => setShowAllErrors(!showAllErrors)}
+                          className="text-xs font-bold uppercase tracking-wider text-red-700 hover:underline mt-1"
+                        >
+                          {showAllErrors ? "hide details" : `view all ${progress.errors.length} errors`}
+                        </button>
                       )}
-                      {showAllErrors && (
-                          <div className="mt-2 space-y-1 max-h-32 overflow-y-auto pr-2">
-                              {progress.errors.map((e, i) => (
-                                  <p key={i} className="text-xs text-red-600/80 dark:text-red-400/80 border-l-2 border-red-300 pl-2">
-                                      {e}
-                                  </p>
-                              ))}
-                          </div>
-                      )}
-                      <button 
-                        onClick={() => setShowAllErrors(!showAllErrors)}
-                        className="text-xs font-bold uppercase tracking-wider text-red-700 hover:underline mt-1"
-                      >
-                          {showAllErrors ? "hide details" : "view details"}
-                      </button>
                   </div>
               </CardContent>
           </Card>

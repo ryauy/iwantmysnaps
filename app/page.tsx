@@ -5,7 +5,7 @@ import Dropzone from './components/Dropzone';
 import ConfigurationForm from './components/ConfigurationForm';
 import ProgressDashboard from './components/ProgressDashboard';
 import DownloadCard from './components/DownloadCard';
-import { Loader2, Ghost, ChevronDown, ExternalLink } from 'lucide-react';
+import { Loader2, ChevronDown, ExternalLink, Ghost } from 'lucide-react';
 import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -46,11 +46,14 @@ export default function Home() {
     currentFile: '',
     status: 'idle',
     errors: [] as string[],
+    photos: 0,
+    videos: 0,
   });
   const [sessionId, setSessionId] = useState<string>('');
   const [isDownloading, setIsDownloading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [showInstructions, setShowInstructions] = useState(false);
+  const [isCleaning, setIsCleaning] = useState(false);
 
   const handleFileSelect = async (selectedFile: File) => {
     setIsUploading(true);
@@ -100,7 +103,44 @@ export default function Home() {
 
   const [eventSource, setEventSource] = useState<EventSource | null>(null);
 
+  // cleanup EventSource on unmount or when step changes away from processing
+  useEffect(() => {
+    return () => {
+      if (eventSource) {
+        eventSource.close();
+        setEventSource(null);
+      }
+    };
+  }, [eventSource]);
+
+  // load errors from disk on mount if sessionId exists
+  useEffect(() => {
+    const loadErrors = async () => {
+      if (!sessionId || step !== 'download') return;
+      
+      try {
+        const res = await fetch(`/api/errors?sessionId=${sessionId}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.errors && Array.isArray(data.errors)) {
+            setProgress(prev => ({ ...prev, errors: data.errors }));
+          }
+        }
+      } catch (e) {
+        console.warn('Failed to load errors:', e);
+      }
+    };
+    
+    loadErrors();
+  }, [sessionId, step]);
+
   const startProcessing = (offset: number = 0) => {
+    // close existing EventSource if any
+    if (eventSource) {
+      eventSource.close();
+      setEventSource(null);
+    }
+    
     setStep('processing');
     setIsStopped(false);
     
@@ -120,9 +160,12 @@ export default function Home() {
           total: data.total,
           currentFile: data.currentFile,
           status: data.status,
+          photos: data.photos !== undefined ? data.photos : prev.photos,
+          videos: data.videos !== undefined ? data.videos : prev.videos,
         }));
       } else if (data.type === 'complete') {
         es.close();
+        setEventSource(null);
         setStep('download');
       } else if (data.type === 'error') {
         setProgress((prev) => ({
@@ -134,6 +177,7 @@ export default function Home() {
 
     es.onerror = () => {
       es.close();
+      setEventSource(null);
     };
   };
 
@@ -311,34 +355,22 @@ export default function Home() {
 
             {step === 'download' && (
                 <div className="h-full">
-                     {config.saveLocal ? (
-                        <Card className="h-full flex flex-col items-center justify-center bg-[var(--accent)] border-none">
-                            <CardContent className="flex flex-col items-center text-center gap-8 max-w-md">
-                                <div className="w-24 h-24 rounded-full bg-[var(--success)] flex items-center justify-center text-black mb-4 shadow-xl">
-                                    <Ghost className="w-12 h-12 fill-white text-black" />
-                                </div>
-                                <div className="space-y-2">
-                                    <h2 className="text-3xl font-bold">all done!</h2>
-                                    <p className="text-[var(--text-secondary)]">
-                                        your memories have been saved to:
-                                    </p>
-                                    <code className="block bg-[var(--bg-card)] px-4 py-3 rounded-lg font-mono text-sm border border-[var(--border-subtle)] mt-2">
-                                        ./memories_output/
-                                    </code>
-                                </div>
-                                <div className="grid gap-3 w-full">
-                                    <button 
-                                        onClick={() => window.location.reload()}
-                                        className="h-12 w-full rounded-xl border border-[var(--border-strong)] hover:bg-[var(--border-strong)] hover:text-[var(--bg-page)] transition-colors font-bold uppercase tracking-wide text-sm"
-                                    >
-                                        start over
-                                    </button>
-                                </div>
-                            </CardContent>
-                        </Card>
-                     ) : (
-                        <DownloadCard onDownload={handleDownload} isPreparing={isDownloading} />
-                     )}
+                    <DownloadCard 
+                        onDownload={config.saveLocal ? undefined : handleDownload}
+                        isPreparing={isDownloading}
+                        errors={progress.errors}
+                        saveLocal={config.saveLocal}
+                        onStartOver={() => window.location.reload()}
+                        summary={analysis ? {
+                            total: analysis.totalMemories,
+                            photos: progress.photos,
+                            videos: progress.videos,
+                            processed: progress.processed,
+                            errors: progress.errors.length,
+                            originalPhotos: analysis.photos,
+                            originalVideos: analysis.videos
+                        } : undefined}
+                    />
                 </div>
             )}
         </div>

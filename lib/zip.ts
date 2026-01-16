@@ -13,8 +13,12 @@ export function indexZip(zipPath: string): Promise<Map<string, ZipIndexEntry>> {
     return new Promise((resolve, reject) => {
         const index = new Map<string, ZipIndexEntry>();
         yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
-            if (err) return reject(err);
-            if (!zipfile) return reject(new Error('Failed to open zip'));
+            if (err) {
+                return reject(new Error(`Failed to open ZIP file: ${err.message}`));
+            }
+            if (!zipfile) {
+                return reject(new Error('Failed to open zip: file handle is null'));
+            }
 
             zipfile.readEntry();
             zipfile.on('entry', (entry) => {
@@ -35,6 +39,9 @@ export function indexZip(zipPath: string): Promise<Map<string, ZipIndexEntry>> {
             zipfile.on('end', () => {
                 resolve(index);
             });
+            zipfile.on('error', (err) => {
+                reject(new Error(`ZIP read error: ${err.message}`));
+            });
         });
     });
 }
@@ -42,8 +49,13 @@ export function indexZip(zipPath: string): Promise<Map<string, ZipIndexEntry>> {
 export function getZipFile(zipPath: string): Promise<yauzl.ZipFile> {
     return new Promise((resolve, reject) => {
         yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
-             if (err || !zipfile) reject(err);
-             else resolve(zipfile);
+             if (err) {
+                 reject(new Error(`Failed to open ZIP file: ${err.message}`));
+             } else if (!zipfile) {
+                 reject(new Error('Failed to open zip: file handle is null'));
+             } else {
+                 resolve(zipfile);
+             }
         });
     });
 }

@@ -3,7 +3,22 @@ import { parseISO } from 'date-fns';
 
 export async function writeMetadata(filePath: string, dateStr: string, locationStr?: string): Promise<void> {
   try {
-    const date = parseISO(dateStr);
+    if (!dateStr || typeof dateStr !== 'string') {
+      console.warn(`Invalid date string for metadata: ${dateStr}`);
+      return;
+    }
+
+    let date: Date;
+    try {
+      date = parseISO(dateStr);
+      if (isNaN(date.getTime())) {
+        console.warn(`Invalid date format for metadata: ${dateStr}`);
+        return;
+      }
+    } catch (e) {
+      console.warn(`Failed to parse date for metadata: ${dateStr}`, e);
+      return;
+    }
     
     // ExifTool expects format: "YYYY:MM:DD HH:MM:SS"
     // We convert the ISO string (UTC) to this format.
@@ -19,11 +34,17 @@ export async function writeMetadata(filePath: string, dateStr: string, locationS
     };
 
     // parse location "latitude, longitude"
-    if (locationStr && locationStr.includes(',')) {
-      const [lat, lon] = locationStr.split(',').map(s => parseFloat(s.trim()));
-      if (!isNaN(lat) && !isNaN(lon)) {
-        tags.GPSLatitude = lat;
-        tags.GPSLongitude = lon;
+    if (locationStr && typeof locationStr === 'string' && locationStr.includes(',')) {
+      try {
+        const [lat, lon] = locationStr.split(',').map(s => parseFloat(s.trim()));
+        if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
+          tags.GPSLatitude = lat;
+          tags.GPSLongitude = lon;
+        } else {
+          console.warn(`Invalid GPS coordinates: ${locationStr}`);
+        }
+      } catch (e) {
+        console.warn(`Failed to parse location: ${locationStr}`, e);
       }
     }
 

@@ -5,8 +5,8 @@ import path from 'path';
 import os from 'os';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
-
-const MAX_UPLOAD_SIZE = 5 * 1024 * 1024 * 1024; // 5GB
+import { isZipFile } from '@/lib/zip';
+import { config } from '@/lib/config';
 
 export async function POST(req: NextRequest) {
   const sessionId = uuidv4();
@@ -44,8 +44,9 @@ export async function POST(req: NextRequest) {
                         return;
                     }
                     uploadedBytes += value.length;
-                    if (uploadedBytes > MAX_UPLOAD_SIZE) {
-                        this.destroy(new Error('Upload exceeds size limit (5GB)'));
+                    if (uploadedBytes > config.maxUploadSize) {
+                        const maxGB = (config.maxUploadSize / (1024 * 1024 * 1024)).toFixed(1);
+                        this.destroy(new Error(`Upload exceeds size limit (${maxGB}GB)`));
                         return;
                     }
                     this.push(Buffer.from(value));
@@ -58,6 +59,26 @@ export async function POST(req: NextRequest) {
         await pipeline(sourceStream, fs.createWriteStream(filePath));
     } else {
         return NextResponse.json({ error: 'No body provided' }, { status: 400 });
+    }
+
+    // validate file content matches expected type
+    if (isZip) {
+        const isValidZip = await isZipFile(filePath);
+        if (!isValidZip) {
+            await fs.remove(tempDir).catch(() => {});
+            return NextResponse.json({ error: 'Uploaded file is not a valid ZIP archive' }, { status: 400 });
+        }
+    } else if (targetFilename.endsWith('.json')) {
+        try {
+            const content = await fs.readJson(filePath);
+            if (typeof content !== 'object' || content === null) {
+                await fs.remove(tempDir).catch(() => {});
+                return NextResponse.json({ error: 'Uploaded file is not valid JSON' }, { status: 400 });
+            }
+        } catch (e) {
+            await fs.remove(tempDir).catch(() => {});
+            return NextResponse.json({ error: 'Uploaded file contains invalid JSON' }, { status: 400 });
+        }
     }
 
     return NextResponse.json({ sessionId, isZip });
