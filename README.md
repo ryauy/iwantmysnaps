@@ -13,10 +13,6 @@
 - Organizes files into date-based folders
 - Works completely offline—no internet required after setup
 
-## 🔍 Keywords
-
-snapchat memories, snapchat export, snapchat data export, restore snapchat photos, fix snapchat exports, merge snapchat captions, snapchat metadata, snapchat location data, snapchat photo dates, snapchat backup tool, offline snapchat tool, privacy-first snapchat, snapchat memories recovery, snapchat export repair, snapchat captions missing, snapchat dates wrong, snapchat location lost, snapchat data recovery, local snapchat processing, snapchat memories organizer
-
 ## 🚀 Quick Start
 
 ### What you need
@@ -79,3 +75,7 @@ Technical details available in [ARCHITECTURE.md](ARCHITECTURE.md)
 Non-Commercial License - See [LICENSE](LICENSE) for details.
 
 This software is free for personal, non-commercial use. You may download, modify, and run it yourself, but commercial use, resale, and claiming authorship are prohibited.
+
+## 🔍 Keywords
+
+snapchat memories, snapchat export, snapchat data export, restore snapchat photos, fix snapchat exports, merge snapchat captions, snapchat metadata, snapchat location data, snapchat photo dates, snapchat backup tool, offline snapchat tool, privacy-first snapchat, snapchat memories recovery, snapchat export repair, snapchat captions missing, snapchat dates wrong, snapchat location lost, snapchat data recovery, local snapchat processing, snapchat memories organizer
