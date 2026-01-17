@@ -1,7 +1,7 @@
 {
   "name": "iwantmysnaps",
   "version": "0.1.0",
-  "description": "A local tool to process, repair, and organize Snapchat Memories exports.",
+  "description": "Restore Snapchat Memories exports - merge captions, dates, and location metadata back onto photos. Privacy-first offline tool for fixing broken Snapchat exports.",
   "author": "Ryan",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
