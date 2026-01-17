@@ -29,6 +29,7 @@ export default function Home() {
     saveLocal: true,
     organizeByMonth: false,
     organizeByDay: false,
+    concurrency: 1,
   });
   const [sessionId, setSessionId] = useState<string>('');
   const [isDownloading, setIsDownloading] = useState(false);
@@ -289,6 +290,11 @@ export default function Home() {
                     isStopped={isStopped}
                     onContinue={() => handleStartProcessing(progress.processed)}
                     onDownload={() => setStep('download')}
+                    canPause={config.concurrency === 1}
+                    onRestart={() => {
+                        stopProcessing();
+                        handleStartProcessing(0);
+                    }}
                 />
             )}
 

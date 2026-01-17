@@ -82,10 +82,17 @@ export async function mergeVideos(videoPath: string, overlayPath: string, output
           '-c:a copy' // Copy audio without re-encoding if possible, or use aac
       ])
       .on('error', (err) => {
-        if (err.message.includes('SIGKILL')) {
+        const msg = err.message || '';
+        // Check for various kill signals/messages
+        if (
+            msg.includes('SIGKILL') || 
+            msg.includes('ffmpeg was killed') || 
+            msg.includes('Aborted') ||
+            msg.includes('SIGTERM')
+        ) {
             reject(new Error('Aborted'));
         } else {
-            console.error('FFmpeg error:', err);
+            console.error('FFmpeg error details:', err);
             reject(err);
         }
       })

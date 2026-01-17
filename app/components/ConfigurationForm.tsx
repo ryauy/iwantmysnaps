@@ -1,11 +1,13 @@
 'use client';
 
-import { Sliders, Database, HardDrive, Clock, Film, Image as ImageIcon } from 'lucide-react';
+import { Sliders, Database, HardDrive, Clock, Film, Image as ImageIcon, Zap, ChevronDown } from 'lucide-react';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useState } from 'react';
+import { cn } from "@/lib/utils";
 
 interface ConfigurationFormProps {
   config: {
@@ -14,8 +16,9 @@ interface ConfigurationFormProps {
     saveLocal: boolean;
     organizeByMonth: boolean;
     organizeByDay: boolean;
+    concurrency: number;
   };
-  setConfig: (config: { timezone: string; limit: number; saveLocal: boolean; organizeByMonth: boolean; organizeByDay: boolean }) => void;
+  setConfig: (config: { timezone: string; limit: number; saveLocal: boolean; organizeByMonth: boolean; organizeByDay: boolean; concurrency: number }) => void;
   onStart: () => void;
   analysis: {
     totalMemories: number;
@@ -32,6 +35,8 @@ export default function ConfigurationForm({
   onStart,
   analysis,
 }: ConfigurationFormProps) {
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
   return (
     <div className="flex flex-col gap-6 h-full">
       {/* Top Bar: Quick Stats */}
@@ -149,6 +154,37 @@ export default function ConfigurationForm({
                         </div>
                     </div>
                 </div>
+            </div>
+
+            {/* Advanced Settings */}
+            <div className="mt-8 border-t border-[var(--border-subtle)] pt-4">
+                <button 
+                    onClick={() => setShowAdvanced(!showAdvanced)}
+                    className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors w-full"
+                >
+                    <ChevronDown className={cn("w-4 h-4 transition-transform", showAdvanced && "rotate-180")} />
+                    advanced settings
+                </button>
+                
+                {showAdvanced && (
+                    <div className="mt-4 grid gap-3 animate-in slide-in-from-top-2 fade-in duration-200">
+                        <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--accent)]/50 border border-transparent">
+                            <div className="space-y-0.5">
+                                <div className="flex items-center gap-2">
+                                    <Zap className="w-4 h-4 text-yellow-500 fill-current" />
+                                    <span className="text-sm font-bold">high speed processing</span>
+                                </div>
+                                <p className="text-xs text-[var(--text-secondary)]">
+                                    process multiple files at once. <span className="text-red-500 font-bold">disables pausing.</span>
+                                </p>
+                            </div>
+                            <Switch
+                                checked={config.concurrency > 1}
+                                onCheckedChange={(c) => setConfig({ ...config, concurrency: c ? 5 : 1 })}
+                            />
+                        </div>
+                    </div>
+                )}
             </div>
         </CardContent>
         

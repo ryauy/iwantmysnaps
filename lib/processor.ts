@@ -109,7 +109,7 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         try {
           new URL(downloadLink);
         } catch {
-          throw new Error(`Invalid download URL format: ${downloadLink.substring(0, 50)}...`);
+          throw new Error(`Invalid download URL format: ${downloadLink}`);
         }
         
         onProgress('Downloading');
@@ -123,21 +123,22 @@ export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto:
         try {
           await downloadFile(downloadLink, tempDownloadPath, method, downloadBody, headers, signal);
         } catch (error) {
-          const isNetworkError = error instanceof Error && (
-            error.message.includes('HTTP 500') || 
-            error.message.includes('HTTP 502') || 
-            error.message.includes('HTTP 503') || 
-            error.message.includes('HTTP 504') || 
-            error.message.includes('ETIMEDOUT') || 
-            error.message.includes('ECONNRESET') ||
-            error.message.includes('Network error')
-          );
+          const errorMessage = error instanceof Error ? error.message : String(error);
+          const isNetworkError = 
+            errorMessage.includes('HTTP 500') || 
+            errorMessage.includes('HTTP 502') || 
+            errorMessage.includes('HTTP 503') || 
+            errorMessage.includes('HTTP 504') || 
+            errorMessage.includes('HTTP 429') || 
+            errorMessage.includes('ETIMEDOUT') || 
+            errorMessage.includes('ECONNRESET') ||
+            errorMessage.includes('Network error');
 
           if (isNetworkError && mediaDownloadUrl && fallbackLink && typeof fallbackLink === 'string') {
             onProgress('Retrying Download');
             try {
-              // add a small delay before retry
-              await new Promise(resolve => setTimeout(resolve, 1000));
+              // exponential backoff-ish: wait 2s before retry
+              await new Promise(resolve => setTimeout(resolve, 2000));
               await downloadFile(fallbackLink, tempDownloadPath, 'GET', undefined, headers, signal);
             } catch (fallbackError) {
               throw error; // throw original error to show what actually failed first

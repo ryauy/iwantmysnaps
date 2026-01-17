@@ -25,7 +25,7 @@ export async function downloadFile(url: string, destPath: string, method: string
   }
 
   if (!isSafeUrl(url)) {
-    throw new Error(`Invalid or unsafe URL: ${url.substring(0, 100)}`);
+    throw new Error(`Invalid or unsafe URL: ${url}`);
   }
 
   const controller = new AbortController();
@@ -68,18 +68,21 @@ export async function downloadFile(url: string, destPath: string, method: string
         if (signal?.aborted) {
             throw new Error('Aborted');
         }
-        throw new Error(`Download timeout after ${config.downloadTimeoutMs / 1000}s: ${url.substring(0, 100)}`);
+        throw new Error(`Download timeout after ${config.downloadTimeoutMs / 1000}s: ${url}`);
       }
-      throw new Error(`Network error downloading ${url.substring(0, 100)}: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`Network error downloading ${url}: ${e instanceof Error ? e.message : String(e)}`);
     }
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}: ${url.substring(0, 100)}`);
+      if (response.status === 429) {
+          throw new Error(`HTTP 429 Too Many Requests: ${url}`);
+      }
+      throw new Error(`HTTP ${response.status} ${response.statusText}: ${url}`);
     }
 
     if (!response.body) {
-      throw new Error(`Empty response body from ${url.substring(0, 100)}`);
+      throw new Error(`Empty response body from ${url}`);
     }
 
     const fileStream = fs.createWriteStream(destPath);

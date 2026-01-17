@@ -42,6 +42,27 @@ export function extractIdFromUrl(url: string | undefined | null): string | null 
   }
 }
 
+export function isMemoryVideo(memory: Record<string, unknown>): boolean {
+    const type = memory['Media Type'];
+    const typeStr = typeof type === 'string' ? type.toLowerCase() : '';
+    if (typeStr.includes('video')) return true;
+
+    // Fallback: check download link extension
+    const downloadLink = (memory['Media Download Url'] || memory['Download Link']) as string | undefined;
+    if (downloadLink && typeof downloadLink === 'string') {
+        try {
+            const url = new URL(downloadLink);
+            const pathname = url.pathname.toLowerCase();
+            if (pathname.endsWith('.mp4') || pathname.endsWith('.mov') || pathname.endsWith('.webm')) {
+                return true;
+            }
+        } catch {
+            // ignore invalid urls
+        }
+    }
+    return false;
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function generateUniqueFilenames(memories: Record<string, any>[], timezone: string | null): string[] {
     const filenames: string[] = [];
@@ -92,9 +113,7 @@ export function generateUniqueFilenames(memories: Record<string, any>[], timezon
             counts.set(baseName, 0);
         }
 
-        const type = memory['Media Type'];
-        const typeStr = typeof type === 'string' ? type.toLowerCase() : '';
-        const isVideo = typeStr.includes('video');
+        const isVideo = isMemoryVideo(memory);
         const ext = isVideo ? 'mp4' : 'jpg';
         filenames.push(`${filename}.${ext}`);
     }

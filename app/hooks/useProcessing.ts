@@ -18,6 +18,7 @@ interface Config {
   saveLocal: boolean;
   organizeByMonth: boolean;
   organizeByDay: boolean;
+  concurrency: number;
 }
 
 interface UseProcessingProps {
@@ -91,7 +92,7 @@ export function useProcessing({ sessionId, config, onComplete }: UseProcessingPr
     abortControllerRef.current = controller;
     
     const safeOffset = typeof offset === 'number' ? offset : 0;
-    const url = `/api/process?sessionId=${sessionId}&timezone=${config.timezone}&limit=${config.limit}&saveLocal=${config.saveLocal}&organizeByMonth=${config.organizeByMonth}&organizeByDay=${config.organizeByDay}&offset=${safeOffset}&photosOffset=${progress.photos}&videosOffset=${progress.videos}`;
+    const url = `/api/process?sessionId=${sessionId}&timezone=${config.timezone}&limit=${config.limit}&saveLocal=${config.saveLocal}&organizeByMonth=${config.organizeByMonth}&organizeByDay=${config.organizeByDay}&concurrency=${config.concurrency}&offset=${safeOffset}&photosOffset=${progress.photos}&videosOffset=${progress.videos}`;
 
     try {
       const response = await fetch(url, {

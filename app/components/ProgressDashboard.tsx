@@ -1,6 +1,6 @@
 'use client';
 
-import { Square, Play, Check, AlertCircle, Loader2, Sparkles, Cloud, Image as ImageIcon, Film } from 'lucide-react';
+import { Square, Play, Check, AlertCircle, Loader2, Sparkles, Cloud, Image as ImageIcon, Film, RotateCcw } from 'lucide-react';
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
@@ -18,9 +18,11 @@ interface ProgressDashboardProps {
   isStopped?: boolean;
   onContinue?: () => void;
   onDownload?: () => void;
+  canPause?: boolean;
+  onRestart?: () => void;
 }
 
-export default function ProgressDashboard({ progress, onStop, isStopped, onContinue, onDownload }: ProgressDashboardProps) {
+export default function ProgressDashboard({ progress, onStop, isStopped, onContinue, onDownload, canPause = true, onRestart }: ProgressDashboardProps) {
   const [showAllErrors, setShowAllErrors] = useState(false);
   
   const percentage =
@@ -146,9 +148,34 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
                 )}
             </div>
          ) : (
-             <Button onClick={onStop} variant="destructive" size="lg" className="w-full max-w-sm font-bold shadow-lg bg-red-500 hover:bg-red-600 text-white">
-                <Square className="w-5 h-5 mr-2 fill-current" /> stop processing
-             </Button>
+             canPause ? (
+                <Button onClick={onStop} variant="destructive" size="lg" className="w-full max-w-sm font-bold shadow-lg bg-red-500 hover:bg-red-600 text-white">
+                    <Square className="w-5 h-5 mr-2 fill-current" /> stop processing
+                </Button>
+             ) : (
+                <div className="flex flex-col items-center gap-3 w-full max-w-sm">
+                    <div className="text-center text-xs text-[var(--text-secondary)] uppercase tracking-widest font-bold">
+                        high speed mode enabled • pausing disabled
+                    </div>
+                    {onDownload && (
+                        <Button onClick={() => {
+                            onStop();
+                            onDownload();
+                        }} variant="default" size="lg" className="w-full font-bold shadow-md">
+                            <Check className="w-5 h-5 mr-2" /> finish early
+                        </Button>
+                    )}
+                    {onRestart && (
+                        <Button onClick={() => {
+                            if (confirm('Are you sure you want to stop and restart? Progress will be lost.')) {
+                                onRestart();
+                            }
+                        }} variant="outline" size="sm" className="w-full hover:bg-destructive/10 hover:text-destructive hover:border-destructive/50">
+                            <RotateCcw className="w-4 h-4 mr-2" /> restart from beginning
+                        </Button>
+                    )}
+                </div>
+             )
          )}
       </div>
     </div>

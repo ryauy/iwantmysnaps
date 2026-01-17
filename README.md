@@ -63,9 +63,8 @@ Open [http://localhost:3000](http://localhost:3000) in your browser.
 ### 3. Process Your Memories
 1. Drag and drop your `mydata_....zip` file into the web interface.
 2. Configure your organization preferences (e.g., group by month).
-3. Click **Start Processing**.
+3. Click **Start Processing**
 
-Your repaired memories will be saved to the `memories_output` folder in the project directory.
 
 ## ⚡ Performance Tuning
 

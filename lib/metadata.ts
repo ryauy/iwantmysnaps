@@ -1,6 +1,11 @@
 import { exiftool } from 'exiftool-vendored';
 import { parseISO } from 'date-fns';
 
+// Increase max listeners to prevent warnings in dev mode when reloading
+if (process.getMaxListeners() < 20) {
+  process.setMaxListeners(20);
+}
+
 export async function writeMetadata(filePath: string, dateStr: string, locationStr?: string): Promise<void> {
   try {
     if (!dateStr || typeof dateStr !== 'string') {

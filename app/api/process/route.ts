@@ -3,10 +3,10 @@ import path from 'path';
 import os from 'os';
 import fs from 'fs-extra';
 import yauzl from 'yauzl';
-import { runInQueue } from '@/lib/queue';
+import pLimit from 'p-limit';
 import { checkFfmpeg } from '@/lib/image-processing';
 import { indexZip, getZipFile, isZipFile, ZipIndexEntry } from '@/lib/zip';
-import { formatSSE, generateUniqueFilenames, isValidSessionId } from '@/lib/utils';
+import { formatSSE, generateUniqueFilenames, isValidSessionId, isMemoryVideo } from '@/lib/utils';
 import { processMemoryItem, MemoryEntry } from '@/lib/processor';
 
 export async function GET(req: NextRequest) {
@@ -24,6 +24,8 @@ export async function GET(req: NextRequest) {
   const saveLocal = searchParams.get('saveLocal') === 'true';
   const organizeByMonth = searchParams.get('organizeByMonth') === 'true';
   const organizeByDay = searchParams.get('organizeByDay') === 'true';
+  const concurrencyParam = searchParams.get('concurrency');
+  const concurrency = concurrencyParam ? parseInt(concurrencyParam) : 4;
 
   if (!isValidSessionId(sessionId)) {
     return new Response('Invalid sessionId', { status: 400 });
@@ -76,13 +78,10 @@ export async function GET(req: NextRequest) {
       const errorsPath = path.join(tempDir, 'errors.json');
       const errorList: string[] = [];
       
-      const saveError = async (error: string) => {
+      // Keep errors in memory and write periodically or at end to avoid race conditions
+      // Writing to file inside parallel loop causes races/locks.
+      const saveError = (error: string) => {
         errorList.push(error);
-        try {
-          await fs.writeJson(errorsPath, errorList);
-        } catch (e) {
-          console.warn('Failed to save errors file', e);
-        }
       };
 
       let zipfile: yauzl.ZipFile | null = null;
@@ -102,16 +101,10 @@ export async function GET(req: NextRequest) {
         const memoriesToProcess = scopeMemories.slice(offset);
         const filenamesToProcess = scopeFilenames.slice(offset);
 
-        // use atomic counter to avoid race conditions
+        // counters
         let processedCount = offset;
         let photosCount = photosOffset;
         let videosCount = videosOffset;
-        const incrementProcessed = (isPhoto?: boolean) => {
-          const count = ++processedCount;
-          if (isPhoto === true) photosCount++;
-          else if (isPhoto === false) videosCount++;
-          return count;
-        };
 
         send({ type: 'progress', processed: processedCount, total, currentFile: 'Initializing...', status: 'Starting' });
 
@@ -153,39 +146,41 @@ export async function GET(req: NextRequest) {
         const monthFormatter = new Intl.DateTimeFormat('en-CA', formatOptions);
         const dayFormatter = new Intl.DateTimeFormat('en-CA', { ...formatOptions, day: '2-digit' });
 
-        // Push all tasks to the queue. p-limit controls concurrency.
-        // We use map instead of a for loop to create promises, but we don't await them immediately.
-        const tasks = memoriesToProcess.map((memory: unknown, i: number) => {
-             return runInQueue(async () => {
+        // Parallel processing with limited concurrency
+        // Concurrency 4 provides good balance between speed and avoiding 429s/resource exhaustion
+        const limitQueue = pLimit(concurrency > 0 ? concurrency : 4);
+
+        const tasks = memoriesToProcess.map((memory, i) => {
+            return limitQueue(async () => {
                 if (req.signal.aborted) return;
 
                 const mem = memory as MemoryEntry;
-                const absoluteIndex = offset + i; // absolute index in the *total* list
+                const absoluteIndex = offset + i;
                 const filename = filenamesToProcess[i];
                 const dateStr = mem['Date'];
                 const type = mem['Media Type'];
 
                 // validate required fields
                 if (!dateStr || typeof dateStr !== 'string') {
-                  const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Date field`;
-                  send({ type: 'error', message: errorMsg });
-                  await saveError(errorMsg);
-                  const count = incrementProcessed();
-                  if (!req.signal.aborted) {
-                    send({ type: 'progress', processed: count, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
-                  }
-                  return;
+                    const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Date field`;
+                    send({ type: 'error', message: errorMsg });
+                    saveError(errorMsg);
+                    processedCount++;
+                    if (!req.signal.aborted) {
+                        send({ type: 'progress', processed: processedCount, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
+                    }
+                    return;
                 }
                 
                 if (!type || typeof type !== 'string') {
-                  const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Media Type field`;
-                  send({ type: 'error', message: errorMsg });
-                  await saveError(errorMsg);
-                  const count = incrementProcessed();
-                  if (!req.signal.aborted) {
-                    send({ type: 'progress', processed: count, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
-                  }
-                  return;
+                    const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Media Type field`;
+                    send({ type: 'error', message: errorMsg });
+                    saveError(errorMsg);
+                    processedCount++;
+                    if (!req.signal.aborted) {
+                        send({ type: 'progress', processed: processedCount, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
+                    }
+                    return;
                 }
 
                 let dateObj = new Date(dateStr);
@@ -193,17 +188,17 @@ export async function GET(req: NextRequest) {
                     dateObj = new Date();
                 }
 
-                 // determine subfolders
+                // determine subfolders
                 let relativePath = '';
                 
                 const getFolderDate = (formatter: Intl.DateTimeFormat) => {
                     try {
                         return formatter.format(dateObj);
                     } catch {
-                         const iso = dateObj.toISOString();
-                         // simple fallback
-                         if (formatter.resolvedOptions().day) return iso.slice(0, 10);
-                         return iso.slice(0, 7);
+                            const iso = dateObj.toISOString();
+                            // simple fallback
+                            if (formatter.resolvedOptions().day) return iso.slice(0, 10);
+                            return iso.slice(0, 7);
                     }
                 };
 
@@ -218,63 +213,66 @@ export async function GET(req: NextRequest) {
                 }
 
                 try {
-                  const result = await processMemoryItem({
-                    memory: mem,
-                    absoluteIndex,
-                    filename,
-                    tempDir,
-                    processedDir,
-                    localOutputDir,
-                    zipfile,
-                    zipIndex,
-                    saveLocal,
-                    relativePath,
-                    createdDirs,
-                    onProgress: (status) => {
-                        send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
-                    },
-                    signal: req.signal
-                  });
+                    const result = await processMemoryItem({
+                        memory: mem,
+                        absoluteIndex,
+                        filename,
+                        tempDir,
+                        processedDir,
+                        localOutputDir,
+                        zipfile,
+                        zipIndex,
+                        saveLocal,
+                        relativePath,
+                        createdDirs,
+                        onProgress: (status) => {
+                            // Debounce or reduce frequency of progress updates if needed, but for now send all
+                            send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
+                        },
+                        signal: req.signal
+                    });
 
-                  // success - track type
-                  const count = incrementProcessed(result.isPhoto);
-                  if (!req.signal.aborted) {
-                       send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Done', photos: photosCount, videos: videosCount });
-                  }
+                    // success
+                    processedCount++;
+                    if (result.isPhoto) photosCount++;
+                    else videosCount++;
+
+                    if (!req.signal.aborted) {
+                        send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Done', photos: photosCount, videos: videosCount });
+                    }
 
                 } catch (err: unknown) {
-                  // skip error handling if aborted (expected when pausing)
-                  if (req.signal.aborted || (err instanceof Error && err.message === 'Aborted')) {
-                    return;
-                  }
-                  const errorMessage = err instanceof Error ? err.message : String(err);
-                  const fullError = `Failed ${filename}: ${errorMessage}`;
-                  send({ type: 'error', message: fullError });
-                  await saveError(fullError);
-                  // error - don't track type
-                  const count = incrementProcessed();
-                  if (!req.signal.aborted) {
-                       send({ type: 'progress', processed: count, total, currentFile: filename, status: 'Error', photos: photosCount, videos: videosCount });
-                  }
+                    // Check if aborted
+                    if (req.signal.aborted || (err instanceof Error && (err.message === 'Aborted' || err.message.includes('SIGKILL') || err.message.includes('ffmpeg was killed')))) {
+                        return; // Exit task on abort
+                    }
+
+                    const errorMessage = err instanceof Error ? err.message : String(err);
+                    const fullError = `Failed ${filename}: ${errorMessage}`;
+                    
+                    // Only log actual errors
+                    console.error(`Processing failed for ${filename}:`, err);
+                    send({ type: 'error', message: fullError });
+                    saveError(fullError);
+
+                    // Increment processed count for errors
+                    processedCount++;
+                    
+                    if (!req.signal.aborted) {
+                        send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Error', photos: photosCount, videos: videosCount });
+                    }
                 }
-            }, req.signal);
+            });
         });
 
-        try {
-            await Promise.all(tasks);
-        } catch (error: unknown) {
-              // if aborted, just close gracefully - don't treat as error
-              if (req.signal.aborted || (error instanceof Error && error.message === 'Aborted')) {
-                if (zipfile) zipfile.close();
-                controller.close();
-                return;
-              }
-              // rethrow unexpected errors
-              throw error;
-        }
+        await Promise.all(tasks);
 
         // save final error list
-        await fs.writeJson(errorsPath, errorList);
+        try {
+            await fs.writeJson(errorsPath, errorList);
+        } catch (e) {
+            console.warn('Failed to save errors.json', e);
+        }
         
         send({ type: 'complete', errorCount: errorList.length });
         if (zipfile) zipfile.close();

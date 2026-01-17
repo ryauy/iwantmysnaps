@@ -31,7 +31,6 @@ The project is a standard Next.js application with a focus on local file process
 - `lib/`: Shared utility libraries.
   - `image-processing.ts`: Handles image merging using `sharp`.
   - `metadata.ts`: Handles EXIF writing using `exiftool-vendored`.
-  - `queue.ts`: Concurrency control.
   - `zip.ts`: Optimized zip file handling.
   - `downloader.ts`: Stream-based file downloading.
   - `utils.ts`: Utility functions (session validation, filename generation, URL parsing, SSE formatting).
@@ -56,9 +55,10 @@ The core functionality resides in the API (`/api/process`), which handles the tr
 - Loads and parses the `memories_history.json` file from the input.
 - Indexes the uploaded ZIP file (if applicable) for O(1) entry lookups.
 
-### 2. Concurrency Control
-- Uses `p-limit` to process memories in parallel (default: 5 concurrent workers).
-- This ensures the process maximizes throughput without overwhelming network bandwidth or CPU resources.
+### 2. Sequential Processing (Optimization)
+- Uses a robust sequential loop to process memories one by one.
+- This prevents race conditions during Pause/Resume (which caused files to be skipped) and avoids HTTP 429 "Too Many Requests" errors from external APIs.
+- Supports precise state tracking for "Stop" and "Resume" functionalities.
 
 ### 3. Per-Memory Stages
 The pipeline for each individual memory follows these steps:
