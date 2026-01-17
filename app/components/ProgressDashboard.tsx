@@ -171,7 +171,7 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
                                 onRestart();
                             }
                         }} variant="outline" size="sm" className="w-full hover:bg-destructive/10 hover:text-destructive hover:border-destructive/50">
-                            <RotateCcw className="w-4 h-4 mr-2" /> restart from beginning
+                            <RotateCcw className="w-4 h-4 mr-2" /> go home
                         </Button>
                     )}
                 </div>
