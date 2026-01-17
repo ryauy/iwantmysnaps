@@ -1,80 +1,74 @@
 # iwantmysnaps 📸
 
-**iwantmysnaps** is a local tool that repairs and organizes your Snapchat Memories export.
+**Problem**: When Snapchat exports your memories, it splits them into separate files—your photos lose their caption overlays, dates, and location metadata. 
 
-Snapchat exports often split your memories into disjointed files—separating the main photo/video from its date, location, and caption overlay. This leaves you with a messy folder of raw files that don't look like your original snaps.
+**Solution**: using **iwantmysnaps** to download your memories (gives you a folder of all your memories correctly)
 
-**iwantmysnaps** fixes this by processing everything on your computer, merging overlays back onto your photos, and restoring the correct metadata so they appear correctly in your gallery.
+> **Privacy:** Everything runs on your computer. Your photos never leave your machine.
 
-> **Privacy Note:** This tool runs 100% locally on your machine. Your private photos and videos are never uploaded to any server.
+## ✨ What it does
 
-## ✨ Features
+- Merges captions, dates, and location stickers back onto your photos
+- Restores correct dates so photos appear in order in your gallery
+- Organizes files into date-based folders
+- Works completely offline—no internet required after setup
 
-- **Overlay Merging**: Automatically detects and re-applies the caption, date, and location stickers onto your images and videos.
-- **Metadata Restoration**: Writes the correct "Date Taken" and GPS location into the file's EXIF data so photos appear chronologically in Apple Photos, Google Photos, etc.
-- **Smart Organization**: Sorts files into folders like `YYYY-MM` or `YYYY-MM-DD`.
-- **Robust Recovery**: Automatically retries failed downloads and handles network interruptions gracefully.
-- **Privacy First**: No cloud uploads. You run the server; you own the data.
+## 🚀 Quick Start
 
-## 🚀 Getting Started
+### What you need
 
-### Prerequisites
+- **Node.js** ([download here](https://nodejs.org/en)) - Get the LTS version
+- **Bun** ([download here](https://bun.sh)) or npm (comes with Node.js)
+- **FFmpeg** - Install with:
+  - Mac: `brew install ffmpeg`
+  - Windows: `winget install ffmpeg` or [download](https://ffmpeg.org)
 
-- **[Node.js](https://nodejs.org/en)** (v18+) - Download LTS version
-- **[Bun](https://bun.sh)** (recommended) or npm
-- **FFmpeg** - `brew install ffmpeg` (Mac), `winget install ffmpeg` (Windows), or [download](https://ffmpeg.org)
+### Setup
 
-### Installation
+1. **Download this project:**
+   - [Download ZIP](https://github.com/ryauy/iwantmysnaps/archive/refs/heads/main.zip) and extract it
+   - Or use git: `git clone https://github.com/ryauy/iwantmysnaps.git`
 
-1. **Download the code:**
-   ```bash
-   git clone https://github.com/yourusername/iwantmysnaps.git
-   cd iwantmysnaps
-   ```
-   Or download ZIP from GitHub and extract it.
-
-2. **Install dependencies:**
+2. **Open terminal in the project folder and run:**
    ```bash
    bun install
-   # or: npm install
    ```
+   (If you don't have Bun, use `npm install` instead)
 
-## 🛠 Usage
+### Using the tool
 
-1. **Request your data from Snapchat:**
-   - Go to [accounts.snapchat.com](https://accounts.snapchat.com) → "My Data"
-   - Select "Export your Memories" and "Export JSON Files"
-   - Download the `mydata_....zip` file when you receive the email
-   - **Note:** These exports don't include "My Eyes Only" content. You'll need to add them back to your memories if you want them processed.
+1. **Get your Snapchat data:**
+   - Visit [accounts.snapchat.com](https://accounts.snapchat.com) → "My Data"
+   - Request "Export your Memories" and "Export JSON Files"
+   - Download the zip file when Snapchat emails it to you
+   - *Note: "My Eyes Only" content isn't included in exports*
 
-2. **Start the application:**
+2. **Start the app in that same terminal:**
    ```bash
    bun dev
-   # or: npm run dev
    ```
-   Keep the terminal open, then open [http://localhost:3000](http://localhost:3000) in your browser.
+   (Or `npm run dev` if using npm)
 
-3. **Process your memories:**
-   - Drag and drop your `mydata_....zip` file
-   - Configure organization preferences
+3. **Open your browser to [http://localhost:3000](http://localhost:3000)**
+
+4. **Process your memories:**
+   - Drag and drop your Snapchat zip file
+   - Choose how you want files organized
    - Click **Start Processing**
 
+## ❓ Having issues?
 
-## ❓ Troubleshooting
+- **"Command not found"** → Restart your terminal after installing Node.js/Bun
+- **Port 3000 is busy** → Close other apps or run `PORT=3001 bun dev` instead
+- **FFmpeg error** → Make sure FFmpeg is installed and restart your terminal
+- **Page won't load** → Make sure `bun dev` is still running in your terminal
+- If none work, maybe there's a bug--make an [issue](https://github.com/ryauy/iwantmysnaps/issues) on GitHub or contact [me](mailto:ryandnguy@gmail.com)!
 
-- **Command not found:** Restart terminal after installing prerequisites
-- **Port 3000 in use:** Close other apps or use `PORT=3001 bun dev`
-- **FFmpeg not found:** Verify with `ffmpeg -version`, ensure it's in your PATH
-- **Page won't load:** Keep `bun dev` running, use `http://localhost:3000` (not https)
-
-
-## 🏗 Architecture
-
-For developers interested in how the file processing, image compositing, and metadata injection works, please read [ARCHITECTURE.md](ARCHITECTURE.md).
-
-## 🤝 Contributing
+## 🏗 For Developers
 
 Contributions are welcome! Feel free to open issues, submit pull requests, or suggest improvements.
+
+Technical details available in [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## 📄 License
 
