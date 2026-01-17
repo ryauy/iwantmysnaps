@@ -144,7 +144,7 @@ export default function ConfigurationForm({
                             <div className="flex items-center justify-between p-3 rounded-lg bg-[var(--accent)]/50 border border-transparent">
                                 <div className="space-y-0.5">
                                     <span className="text-sm font-bold">save locally</span>
-                                    <p className="text-xs text-[var(--text-secondary)]">to <span className="font-mono">memories_output</span></p>
+                                    <p className="text-xs text-[var(--text-secondary)]">to <span className="font-mono">memories_output</span> in the project directory</p>
                                 </div>
                                 <Switch
                                     checked={config.saveLocal}
