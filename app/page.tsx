@@ -263,6 +263,11 @@ export default function Home() {
                                             </div>
                                         </li>
                                     </ol>
+                                    <div className="mt-4 p-3 bg-[var(--accent)] rounded-lg border border-[var(--border-subtle)]">
+                                        <p className="text-xs text-[var(--text-secondary)]">
+                                            <strong className="text-[var(--text-primary)]">Note:</strong> These exports don't include "My Eyes Only" content. You'll need to add them back to your memories if you want them processed.
+                                        </p>
+                                    </div>
                                     </CardContent>
                                 </div>
                             )}

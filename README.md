@@ -1,6 +1,6 @@
 # iwantmysnaps 📸
 
-**iwantmysnaps** is a private, local tool that repairs and organizes your Snapchat Memories export.
+**iwantmysnaps** is a local tool that repairs and organizes your Snapchat Memories export.
 
 Snapchat exports often split your memories into disjointed files—separating the main photo/video from its date, location, and caption overlay. This leaves you with a messy folder of raw files that don't look like your original snaps.
 
@@ -20,68 +20,64 @@ Snapchat exports often split your memories into disjointed files—separating th
 
 ### Prerequisites
 
-- **[Node.js](https://nodejs.org/en)** (v18 or higher)
-- **[Bun](https://bun.com/)** (recommended) or **npm**
-- **FFmpeg** (Required for video processing)
-  - *Mac:* `brew install ffmpeg`
-  - *Windows:* `winget install ffmpeg` or download from [ffmpeg.org](https://ffmpeg.org)
+- **[Node.js](https://nodejs.org/en)** (v18+) - Download LTS version
+- **[Bun](https://bun.sh)** (recommended) or npm
+- **FFmpeg** - `brew install ffmpeg` (Mac), `winget install ffmpeg` (Windows), or [download](https://ffmpeg.org)
 
 ### Installation
 
-1. **Clone the repository:**
+1. **Download the code:**
    ```bash
    git clone https://github.com/yourusername/iwantmysnaps.git
    cd iwantmysnaps
    ```
+   Or download ZIP from GitHub and extract it.
 
 2. **Install dependencies:**
    ```bash
    bun install
-   # or
-   npm install
+   # or: npm install
    ```
 
 ## 🛠 Usage
 
-### 1. Request Your Data
-1. Go to [accounts.snapchat.com](https://accounts.snapchat.com) and log in.
-2. Click **"My Data"**.
-3. Select **only** "Export your Memories" and "Export JSON Files".
-4. Wait for the email from Snapchat and download the `mydata_....zip` file.
+1. **Request your data from Snapchat:**
+   - Go to [accounts.snapchat.com](https://accounts.snapchat.com) → "My Data"
+   - Select "Export your Memories" and "Export JSON Files"
+   - Download the `mydata_....zip` file when you receive the email
+   - **Note:** These exports don't include "My Eyes Only" content. You'll need to add them back to your memories if you want them processed.
 
-### 2. Run the Tool
-Start the development server:
+2. **Start the application:**
+   ```bash
+   bun dev
+   # or: npm run dev
+   ```
+   Keep the terminal open, then open [http://localhost:3000](http://localhost:3000) in your browser.
 
-```bash
-bun dev
-# or
-npm run dev
-```
-
-Open [http://localhost:3000](http://localhost:3000) in your browser.
-
-### 3. Process Your Memories
-1. Drag and drop your `mydata_....zip` file into the web interface.
-2. Configure your organization preferences (e.g., group by month).
-3. Click **Start Processing**
+3. **Process your memories:**
+   - Drag and drop your `mydata_....zip` file
+   - Configure organization preferences
+   - Click **Start Processing**
 
 
-## ⚡ Performance Tuning
+## ❓ Troubleshooting
 
-The default concurrency limit is **5**, which is safe for most machines. You can adjust this in `lib/config.ts` if you want to speed up processing on powerful hardware.
+- **Command not found:** Restart terminal after installing prerequisites
+- **Port 3000 in use:** Close other apps or use `PORT=3001 bun dev`
+- **FFmpeg not found:** Verify with `ffmpeg -version`, ensure it's in your PATH
+- **Page won't load:** Keep `bun dev` running, use `http://localhost:3000` (not https)
 
-| Hardware | Recommended Concurrency | Notes |
-|----------|------------------------|-------|
-| **Low End** (8GB RAM) | 3 - 5 | Default. Prevents system slowdowns. |
-| **Mid Range** (16GB RAM) | 8 - 12 | Good balance of speed and usability. |
-| **High End** (24GB+ RAM) | 15 - 25 | Maximum throughput. May cause fans to spin up. |
-
-> **Note:** Video processing uses significant CPU. If you have mostly videos, stick to lower values (close to your CPU core count).
 
 ## 🏗 Architecture
 
 For developers interested in how the file processing, image compositing, and metadata injection works, please read [ARCHITECTURE.md](ARCHITECTURE.md).
 
+## 🤝 Contributing
+
+Contributions are welcome! Feel free to open issues, submit pull requests, or suggest improvements.
+
 ## 📄 License
 
-MIT
+Non-Commercial License - See [LICENSE](LICENSE) for details.
+
+This software is free for personal, non-commercial use. You may download, modify, and run it yourself, but commercial use, resale, and claiming authorship are prohibited.

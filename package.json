@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A local tool to process, repair, and organize Snapchat Memories exports.",
   "author": "Ryan",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "scripts": {
     "dev": "next dev",
