@@ -13,6 +13,13 @@
 - Organizes files into date-based folders
 - Works completely offline—no internet required after setup
 
+## 📷 Preview
+
+| | |
+|:---:|:---:|
+| ![Step 1](public/image1.png) | ![Step 2](public/image2.png) |
+| ![Step 3](public/image3.png) | |
+
 ## 🚀 Quick Start
 
 ### What you need
