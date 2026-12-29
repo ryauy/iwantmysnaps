@@ -30,7 +30,9 @@ The [Windows build](desktop/windows/README.md) packages the same interface and r
 
 ## Temporary data
 
-Sessions live in `os.tmpdir()/exportsnaps/<session-id>/`. Uploaded ZIPs, histories and the normalized `memories.json` can include private media or signed links. `issues.json` records per-file issues for resume. The UI calls `POST /api/cleanup` with the current session ID when discarding a selection or cleaning up after review. Abandoned sessions can remain in the system temporary directory.
+Sessions live in `os.tmpdir()/exportsnaps/<session-id>/`. Uploaded ZIPs, histories and the normalized `memories.json` can include private media or signed links. `issues.json` records per-file issues for resume.
+
+The results screen keeps working files available for repeat ZIP saves. **Start over** calls `POST /api/cleanup` for just that session. The local server returns 409 while it is streaming a ZIP from that session. Native saves confirm success after writing the file. A browser download request cannot confirm that the user saved the ZIP, so the browser asks before discarding the results. Quitting a desktop app clears its working directory. Abandoned browser sessions can remain in the system temporary directory.
 
 ## Checks
 

@@ -18,7 +18,8 @@ async function cleanup(sessionId: string) {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId }),
     });
-    return response.ok && (await response.json()).success;
+    if (response.status === 409) return 'downloading';
+    return response.ok && (await response.json()).success === true;
   } catch {
     return false;
   }
@@ -130,10 +131,14 @@ export default function Home() {
   };
 
   async function startOver() {
-    if (desktop()) {
-      await native('release', sessionId);
-      await cleanup(sessionId);
+    if (step === 'results' || desktop()) {
+      const result = await cleanup(sessionId);
+      if (step === 'results') {
+        if (result === 'downloading') throw new Error('Your ZIP is still downloading. Wait for it to finish, then start over.');
+        if (!result) throw new Error('Could not remove the working copies. Your saved files are safe. Try again.');
+      }
     }
+    if (desktop()) await native('release', sessionId);
     window.location.reload();
   }
 
@@ -348,7 +353,6 @@ export default function Home() {
                         onStartOver={startOver}
                         destination={destination}
                         sessionId={sessionId}
-                        onCleanup={() => cleanup(sessionId)}
                     />
                 </div>
             )}

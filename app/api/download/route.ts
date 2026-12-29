@@ -1,4 +1,5 @@
 import { canAccess } from '@/lib/desktop';
+import { trackDownload } from '@/lib/cleanup';
 import { NextRequest, NextResponse } from 'next/server';
 import archiver from 'archiver';
 import path from 'node:path';
@@ -27,6 +28,7 @@ async function serve(req: NextRequest, checkOnly: boolean) {
 
   if (checkOnly) return new NextResponse(null, { headers: { 'Cache-Control': 'no-store' } });
   const archive = archiver('zip', { store: true });
+  trackDownload(sessionId, archive);
   const stream = Readable.toWeb(archive);
   archive.on('warning', error => archive.destroy(error));
   archive.directory(dir, false);

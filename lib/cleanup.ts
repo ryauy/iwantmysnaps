@@ -1,9 +1,24 @@
 import fs from 'fs-extra';
 import path from 'path';
 import os from 'os';
+import { finished, type Readable } from 'node:stream';
 import { config } from './config';
 
 const CLEANUP_BATCH_SIZE = 10; // process in batches to avoid blocking
+
+// The two Next routes may load separate bundles in the local server.
+// Count each stream so cancelling one download cannot unlock another.
+const runtime = globalThis as typeof globalThis & { memoryDownloads?: Map<Readable, string> };
+const downloads = runtime.memoryDownloads ??= new Map<Readable, string>();
+
+export function trackDownload(sessionId: string, stream: Readable) {
+  downloads.set(stream, sessionId);
+  finished(stream, { writable: false }, () => { downloads.delete(stream); });
+}
+
+export function isDownloading(sessionId: string) {
+  return Array.from(downloads.values()).includes(sessionId);
+}
 
 interface CleanupStats {
   deleted: number;
@@ -67,6 +82,7 @@ export async function cleanupOldSessions(maxAgeMs: number = config.sessionMaxAge
             const size = await getDirectorySize(sessionPath);
             
             // attempt to delete
+            if (isDownloading(entry)) return;
             await fs.remove(sessionPath);
             
             stats.deleted++;

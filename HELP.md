@@ -14,7 +14,13 @@ Turn on **test mode** to restore up to ten Memories. Choose an empty folder so y
 
 ## Where did my files go?
 
-Click **show in Finder** on Mac or **show in Explorer** on Windows. To keep a separate archive, click **save ZIP**. If you turned off **save to a folder**, save the ZIP before you quit or clear temporary files.
+Click **show in Finder** on Mac or **show in Explorer** on Windows. To keep a separate archive, click **save ZIP**.
+
+## Do I need to delete anything?
+
+No. When you start over or quit the desktop app, it removes its working copies. Your original Snapchat export, saved photos, videos and ZIPs stay where you put them.
+
+If you turned off **save to a folder** or some files couldn’t be saved there, choose **save ZIP** before you start over or quit.
 
 ## Why was something skipped?
 

@@ -120,6 +120,10 @@ try {
     if ([OwnedDialog]::Popup($main) -eq $dialog) {Send-WindowCommand $dialog 1}
     $null=Find-AppControl 'all done!'
     $null=Find-AppControl 'show in Explorer'
+    $cleanup=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'clean up temp files')
+    if ([Windows.Automation.AutomationElement]::FromHandle($main).FindFirst([Windows.Automation.TreeScope]::Descendants,$cleanup)) {
+        throw 'Unexpected manual cleanup control'
+    }
     $dest=Get-Item "$tools\exportsnaps\*\destination"
     if ([Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($dest.FullName)) -cne $out) {throw 'Bad folder path or BOM'}
     Invoke-AppControl 'save ZIP'
@@ -142,10 +146,17 @@ try {
     if($LASTEXITCODE){throw 'Media checks failed'}
 
     Invoke-AppControl 'start over'
+    $null=Find-AppControl 'select files'
+    if (Test-Path -LiteralPath $dest.DirectoryName) {throw 'Start over left this session on disk'}
+    if (!(Test-Path -LiteralPath "$out\snapchat_memories.zip")) {throw 'Start over deleted a saved ZIP'}
+    foreach ($file in $files) {
+        if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $out $file.Name)).Hash) {throw 'Saved file changed after restart'}
+    }
     Import-Parts
     (Find-AppControl 'save locally').GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()
     Invoke-AppControl 'start processing'
     $null=Find-AppControl 'ready for download'
+    $null=Find-AppControl 'save the ZIP before you quit or start over'
     Invoke-AppControl 'save ZIP'
     Close-AppWindow (Wait-Popup)
     $null=Find-AppControl 'save ZIP'

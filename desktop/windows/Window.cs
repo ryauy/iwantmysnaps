@@ -82,7 +82,7 @@ sealed class Window : Form
     bool ConfirmQuit()
     {
         return MessageBox.Show(this,
-            "Some memories may only be in temporary storage. Quit without saving them?",
+            "Quit without saving all your Memories? Your original export and saved files will stay on your computer.",
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     }
 

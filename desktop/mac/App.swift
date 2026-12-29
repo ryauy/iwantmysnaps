@@ -111,7 +111,7 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
         if protectedSession != nil {
             let alert = NSAlert()
             alert.messageText = "Quit this export?"
-            alert.informativeText = "Unfinished work and temporary copies will be removed. Files already saved in your folder will stay there."
+            alert.informativeText = "You’ll lose any results you haven’t saved. Your original export and saved files will stay on your computer."
             alert.addButton(withTitle: "Keep Open")
             alert.addButton(withTitle: "Quit")
             if alert.runModal() != .alertSecondButtonReturn { return .terminateCancel }
@@ -168,9 +168,9 @@ final class App: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigation
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: "Continue")
         alert.addButton(withTitle: "Cancel")
-        alert.beginSheetModal(for: window) { completionHandler($0 == .alertFirstButtonReturn) }
+        alert.addButton(withTitle: "Continue")
+        alert.beginSheetModal(for: window) { completionHandler($0 == .alertSecondButtonReturn) }
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,

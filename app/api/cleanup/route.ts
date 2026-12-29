@@ -1,6 +1,6 @@
 import { canAccess } from '@/lib/desktop';
 import { NextRequest, NextResponse } from 'next/server';
-import { cleanupOldSessions, cleanupSession } from '@/lib/cleanup';
+import { cleanupOldSessions, cleanupSession, isDownloading } from '@/lib/cleanup';
 import { isValidSessionId } from '@/lib/utils';
 
 export async function POST(req: NextRequest) {
@@ -20,7 +20,9 @@ export async function POST(req: NextRequest) {
         message: `Cleaned up ${stats.deleted} session${stats.deleted !== 1 ? 's' : ''}`
       });
     } else if (sessionId && isValidSessionId(sessionId)) {
-      // cleanup specific session
+      if (isDownloading(sessionId)) {
+        return NextResponse.json({ success: false, error: 'ZIP download in progress' }, { status: 409 });
+      }
       const success = await cleanupSession(sessionId);
       return NextResponse.json({ 
         success, 

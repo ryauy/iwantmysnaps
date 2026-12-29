@@ -1,6 +1,6 @@
 {
   "name": "iwantmysnaps",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Restore Snapchat Memories locally from ZIP parts or linked histories, including photo and video captions, dates and locations.",
   "author": "Ryan",
   "license": "SEE LICENSE IN LICENSE",

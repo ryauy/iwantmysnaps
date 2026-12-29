@@ -1,6 +1,6 @@
 'use client';
 
-import { FolderOpen, Download, Package, AlertCircle, Trash2, Check } from 'lucide-react';
+import { FolderOpen, Download, Package, AlertCircle } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useEffect, useState } from 'react';
@@ -15,8 +15,7 @@ interface DownloadCardProps {
   notices: string[];
   selectedTotal: number;
   saveLocal: boolean;
-  onStartOver: () => void;
-  onCleanup: () => Promise<boolean>;
+  onStartOver: () => Promise<void>;
 }
 
 function Issues({ title, items }: { title: string; items: string[] }) {
@@ -51,10 +50,9 @@ function Issues({ title, items }: { title: string; items: string[] }) {
 }
 
 export default function DownloadCard({
-  onDownload, sessionId = '', destination, progress, notices, selectedTotal, saveLocal, onStartOver, onCleanup,
+  onDownload, sessionId = '', destination, progress, notices, selectedTotal, saveLocal, onStartOver,
 }: DownloadCardProps) {
-  const [cleaning, setCleaning] = useState(false);
-  const [cleaned, setCleaned] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [requested, setRequested] = useState(false);
   const [isPreparing, setPreparing] = useState(false);
   const [problem, setProblem] = useState('');
@@ -65,20 +63,34 @@ export default function DownloadCard({
   const bridge = desktop();
   const isDesktop = !!bridge;
   const fileManager = bridge?.fileManager || 'Finder';
-  const needsZip = !!saved && (!saveLocal || progress.localFailures > 0) && !requested;
+  // Only the native Save dialog confirms that the ZIP reached disk.
+  const zipSaved = isDesktop && requested;
+  const needsZip = saved > 0 && (!saveLocal || progress.localFailures > 0) && !zipSaved;
   const partial = processed < total || errors.length > 0;
   const details = warnings.length + errors.length + notices.length;
-  const review = partial || details > 0;
+  const review = partial || details > 0 || progress.localFailures > 0;
   const title = !saved ? 'no files saved' : partial ? 'partial export'
-    : review ? 'check your export' : trial ? 'test export ready' : local ? 'all done!' : 'ready for download';
+    : review ? 'check your export' : trial ? 'test export ready' : local ? 'all done!' : zipSaved ? 'ZIP saved' : 'ready for download';
 
   useEffect(() => {
     if (isDesktop && !needsZip) void native('release', sessionId).catch(() => {});
   }, [isDesktop, needsZip, sessionId]);
 
-  function restart() {
-    if (isDesktop && needsZip && !confirm('Some files are only in the temporary ZIP. Start over without saving them?')) return;
-    onStartOver();
+  async function restart() {
+    if (restarting || isPreparing) return;
+    if (!isDesktop && requested) {
+      if (!confirm('Check that the ZIP finished downloading. Starting over removes this download link. Your original ZIPs and saved files will stay on your computer. Start over?')) return;
+    } else if (needsZip && !confirm('Start over without saving the ZIP? You’ll lose unsaved results. Your original export and saved files will stay on your computer.')) {
+      return;
+    }
+    setRestarting(true);
+    setProblem('');
+    try {
+      await onStartOver();
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : 'Could not start over. Please try again.');
+      setRestarting(false);
+    }
   }
 
   async function download() {
@@ -91,16 +103,6 @@ export default function DownloadCard({
     } finally {
       setPreparing(false);
     }
-  }
-
-  async function clearSession() {
-    if (!confirm(isDesktop ? 'Remove the temporary copies? Files you saved will stay in place.' : 'Wait until the download finishes and check your files. This will remove the temporary files for this export and disable the ZIP download.')) return;
-    setCleaning(true);
-    if (await onCleanup()) {
-      setCleaned(true);
-      setProblem('');
-    } else setProblem('Could not remove the temporary files. Please try again.');
-    setCleaning(false);
   }
 
   return (
@@ -116,7 +118,7 @@ export default function DownloadCard({
 
           <div className="w-full min-w-0 space-y-2 text-balance" role="status">
             <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
-              {cleaned && !local ? 'temporary files removed' : title}
+              {title}
             </h2>
             {saved > 0 ? (
               <>
@@ -126,7 +128,14 @@ export default function DownloadCard({
                 {trial && <p className="text-sm">test mode included {total} of {selectedTotal.toLocaleString()} memories</p>}
                 {progress.localFailures > 0 && (
                   <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
-                    {progress.localFailures} {progress.localFailures === 1 ? 'file needs' : 'files need'} the ZIP download because the local copy failed.
+                    {progress.localFailures} {progress.localFailures === 1 ? 'file' : 'files'} couldn’t be saved to your folder.
+                    {' '}{zipSaved ? 'Included in the saved ZIP.' : isDesktop ? 'save the ZIP to keep everything.' : 'download the ZIP to keep everything.'}
+                  </p>
+                )}
+                {needsZip && !progress.localFailures && (
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    {isDesktop ? 'save the ZIP before you quit or start over'
+                      : requested ? 'check that the ZIP finished downloading before you start over' : 'download the ZIP before you close this tab or start over'}
                   </p>
                 )}
                 {local && (
@@ -153,11 +162,11 @@ export default function DownloadCard({
                 show in {fileManager}
               </Button>
             )}
-            {saved > 0 && !cleaned && (
+            {saved > 0 && (
               <Button
                 onClick={download}
                 variant={isDesktop && local && !needsZip ? 'outline' : 'default'}
-                disabled={isPreparing || cleaning}
+                disabled={isPreparing || restarting}
                 size="lg"
                 className="h-14 w-full text-lg font-bold shadow-lg hover:shadow-xl"
               >
@@ -167,15 +176,8 @@ export default function DownloadCard({
               </Button>
             )}
             {problem && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{problem}</p>}
-            <Button onClick={restart} disabled={cleaning || isPreparing} size="lg" variant={saved && (!cleaned || (local && isDesktop)) ? 'outline' : 'default'} className="h-12 w-full text-lg font-bold">
-              start over
-            </Button>
-            <Button
-              onClick={clearSession} disabled={cleaning || cleaned || isPreparing || needsZip}
-              variant="ghost" size="sm" className="h-10 w-full text-sm font-medium text-[var(--text-secondary)]"
-            >
-              {cleaned ? <Check className="mr-2 size-4" /> : <Trash2 className="mr-2 size-4" />}
-              {cleaning ? 'cleaning up…' : cleaned ? 'cleaned up' : 'clean up temp files'}
+            <Button onClick={restart} disabled={restarting || isPreparing} size="lg" variant={saved ? 'outline' : 'default'} className="h-12 w-full text-lg font-bold">
+              {restarting ? 'starting over…' : 'start over'}
             </Button>
           </div>
         </CardContent>

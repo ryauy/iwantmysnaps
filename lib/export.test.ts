@@ -13,6 +13,7 @@ import { POST as upload } from '@/app/api/upload/route';
 import { POST as analyze } from '@/app/api/analyze/route';
 import { GET as processFiles } from '@/app/api/process/route';
 import { GET as download } from '@/app/api/download/route';
+import { POST as cleanup } from '@/app/api/cleanup/route';
 
 const date = new Date('2024-03-16T01:15:00Z');
 const id = 'A1B2C3D4-E5F6-47A8-9B0C-1D2E3F4A5B6C';
@@ -90,6 +91,35 @@ async function files(sessionId: string) {
     zip.close();
   }
 }
+
+it('protects a download on start over, then removes only this session and keeps the saved files', async () => {
+  const part = { [manifest]: history(row), [main]: photo };
+  const { sessionId } = await send([part]);
+  const next = await send([part]);
+  const cwd = vi.spyOn(process, 'cwd').mockReturnValue(tmp);
+  try {
+    await run(sessionId, '&saveLocal=true');
+  } finally {
+    cwd.mockRestore();
+  }
+  const saved = path.join(tmp, 'memories_output', '2024-03-16_01-15-00.jpg');
+  const bytes = await readFile(saved);
+  const reset = () => cleanup(new NextRequest(base + 'cleanup', {
+    method: 'POST', body: JSON.stringify({ sessionId }),
+  }));
+  const url = base + 'download?sessionId=' + sessionId;
+  const [first, second] = await Promise.all([download(new NextRequest(url)), download(new NextRequest(url))]);
+  expect(first.ok && second.ok).toBe(true);
+  await second.body!.cancel();
+  expect((await reset()).status).toBe(409);
+  expect((await first.arrayBuffer()).byteLength).toBeGreaterThan(bytes.length);
+  expect(Object.values(await files(sessionId))).toEqual([bytes]);
+  expect(await (await reset()).json()).toMatchObject({ success: true });
+  await expect(readdir(path.join(tmp, 'exportsnaps', sessionId))).rejects.toHaveProperty('code', 'ENOENT');
+  expect((await download(new NextRequest(url))).status).toBe(404);
+  expect(await readFile(saved)).toEqual(bytes);
+  expect((await run(next.sessionId)).at(-1)).toMatchObject({ photos: 1 });
+});
 
 it('restores a nested, linkless photo and sticker from the actual download', async () => {
   const data = await send([{ [manifest]: history(row), [main]: photo, [overlay]: sticker }]);
