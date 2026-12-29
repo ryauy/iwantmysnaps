@@ -1,170 +1,133 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { crc32 } from 'node:zlib';
 import yauzl from 'yauzl';
-import fs from 'fs-extra';
-import path from 'path';
+import { config } from './config';
 
-export interface ZipIndexEntry {
-    main?: yauzl.Entry;
-    overlay?: yauzl.Entry;
-    dateStr?: string;
+export interface Member {
+  zip: yauzl.ZipFile;
+  entry: yauzl.Entry;
 }
 
-// helper to open zip and build index
-export function indexZip(zipPath: string): Promise<Map<string, ZipIndexEntry>> {
-    return new Promise((resolve, reject) => {
-        const index = new Map<string, ZipIndexEntry>();
-        yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
-            if (err) {
-                return reject(new Error(`Failed to open ZIP file: ${err.message}`));
-            }
-            if (!zipfile) {
-                return reject(new Error('Failed to open zip: file handle is null'));
-            }
-
-            zipfile.readEntry();
-            zipfile.on('entry', (entry) => {
-                const match = entry.fileName.match(/^(\d{4}-\d{2}-\d{2})_([A-Za-z0-9-]+)-(main|overlay)\.(jpg|mp4|png)$/);
-                if (match) {
-                    const id = match[2];
-                    const type = match[3]; 
-                    
-                    if (!index.has(id)) {
-                        index.set(id, { dateStr: match[1] });
-                    }
-                    const record = index.get(id)!;
-                    if (type === 'main') record.main = entry;
-                    if (type === 'overlay') record.overlay = entry;
-                }
-                zipfile.readEntry();
-            });
-            zipfile.on('end', () => {
-                resolve(index);
-            });
-            zipfile.on('error', (err) => {
-                reject(new Error(`ZIP read error: ${err.message}`));
-            });
-        });
-    });
+export interface Media {
+  id: string;
+  day: string;
+  time: number;
+  video: boolean;
+  main: Member;
+  overlay?: Member;
 }
 
-export function getZipFile(zipPath: string): Promise<yauzl.ZipFile> {
-    return new Promise((resolve, reject) => {
-        yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
-             if (err) {
-                 reject(new Error(`Failed to open ZIP file: ${err.message}`));
-             } else if (!zipfile) {
-                 reject(new Error('Failed to open zip: file handle is null'));
-             } else {
-                 resolve(zipfile);
-             }
-        });
-    });
-}
-
-export function extractEntry(zipfile: yauzl.ZipFile, entry: yauzl.Entry, destPath: string): Promise<void> {
-    return new Promise((resolve, reject) => {
-        zipfile.openReadStream(entry, (err, readStream) => {
-            if (err || !readStream) return reject(err);
-            const writeStream = fs.createWriteStream(destPath);
-            readStream.pipe(writeStream);
-            writeStream.on('finish', resolve);
-            writeStream.on('error', reject);
-        });
-    });
-}
-
-export function readEntryToBuffer(zipfile: yauzl.ZipFile, entry: yauzl.Entry): Promise<Buffer> {
-    return new Promise((resolve, reject) => {
-        zipfile.openReadStream(entry, (err, readStream) => {
-            if (err || !readStream) return reject(err);
-            const chunks: Buffer[] = [];
-            readStream.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-            readStream.on('end', () => resolve(Buffer.concat(chunks)));
-            readStream.on('error', reject);
-        });
-    });
-}
-
-// helper to check if a file is a zip
 export async function isZipFile(filePath: string): Promise<boolean> {
-    try {
-        const buffer = Buffer.alloc(4);
-        const fd = await fs.open(filePath, 'r');
-        await fs.read(fd, buffer, 0, 4, 0);
-        await fs.close(fd);
-        // PK\x03\x04
-        return buffer[0] === 0x50 && buffer[1] === 0x4B && buffer[2] === 0x03 && buffer[3] === 0x04;
-    } catch {
-        return false;
-    }
+  const fd = await fs.promises.open(filePath, 'r');
+  try {
+    const magic = Buffer.alloc(4);
+    await fd.read(magic, 0, 4, 0);
+    return magic.readUInt32LE() === 0x04034b50;
+  } finally {
+    await fd.close();
+  }
 }
 
-// extract main and overlay from a downloaded individual memory zip
-export async function extractIndividualZip(zipPath: string, outputDir: string): Promise<{ mainPath: string | null, overlayPath: string | null }> {
-    return new Promise((resolve, reject) => {
-        let mainPath: string | null = null;
-        let overlayPath: string | null = null;
-        let pending = 0;
-        let closed = false;
+// yauzl checks the decompressed size, but not the checksum of the contents.
+async function* verifiedBytes({ zip, entry }: Member) {
+  let checksum = 0;
+  const stream = await zip.openReadStreamPromise(entry);
+  for await (const chunk of stream) {
+    checksum = crc32(chunk, checksum);
+    yield chunk as Buffer;
+  }
+  if (checksum !== entry.crc32) throw new Error('Damaged ZIP entry. Download the original ZIP again.');
+}
 
-        yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
-            if (err) return reject(err);
-            if (!zipfile) return reject(new Error('Failed to open zip'));
+export async function readHistory(member: Member): Promise<string> {
+  if (member.entry.uncompressedSize > config.maxHistorySize) throw new Error('History file exceeds 128 MB.');
+  const chunks: Buffer[] = [];
+  for await (const bytes of verifiedBytes(member)) chunks.push(bytes);
+  return Buffer.concat(chunks).toString('utf8');
+}
 
-            zipfile.readEntry();
-            zipfile.on('entry', (entry) => {
-                if (/\/$/.test(entry.fileName)) {
-                    // directory
-                    zipfile.readEntry();
-                    return;
-                }
+export function extractEntry(member: Member, destination: string, signal?: AbortSignal) {
+  return pipeline(verifiedBytes(member), fs.createWriteStream(destination), { signal });
+}
 
-                // Logic to identify files
-                // Look for 'overlay' in name or png
-                const lowerName = entry.fileName.toLowerCase();
-                const isOverlay = lowerName.includes('overlay') || lowerName.endsWith('.png');
-                const isMain = !isOverlay && (lowerName.endsWith('.jpg') || lowerName.endsWith('.mp4') || lowerName.endsWith('.mov'));
+// Snapchat can put a main file and its sticker in different parts. Keep the
+// owning ZIP with each entry and never extract to an archive-supplied path.
+export async function openExport(dir: string) {
+  const sources = (await fs.promises.readdir(dir)).filter(name => name.endsWith('.zip')).sort();
+  const archives: yauzl.ZipFile[] = [];
+  const histories: Member[] = [];
+  const media = new Map<string, Media>();
+  const overlays = new Map<string, Member>();
+  const close = () => archives.forEach(zip => zip.close());
 
-                // fallback: if we haven't found main, and it's a jpg/mp4, assume main
-                // if we haven't found overlay, and it's png, assume overlay
-                
-                if (isMain) {
-                    const ext = path.extname(entry.fileName);
-                    const dest = path.join(outputDir, `extracted_main${ext}`);
-                    mainPath = dest;
-                    pending++;
-                    zipfile.openReadStream(entry, (err, readStream) => {
-                        if (err) return reject(err); // Note: this might leak other streams if not careful
-                        if (!readStream) return reject(new Error('Stream error'));
-                        const ws = fs.createWriteStream(dest);
-                        readStream.pipe(ws);
-                        ws.on('finish', () => {
-                            pending--;
-                            if (closed && pending === 0) resolve({ mainPath, overlayPath });
-                        });
-                    });
-                } else if (isOverlay) {
-                    const dest = path.join(outputDir, `extracted_overlay.png`);
-                    overlayPath = dest;
-                    pending++;
-                    zipfile.openReadStream(entry, (err, readStream) => {
-                        if (err) return reject(err);
-                        if (!readStream) return reject(new Error('Stream error'));
-                        const ws = fs.createWriteStream(dest);
-                        readStream.pipe(ws);
-                        ws.on('finish', () => {
-                            pending--;
-                            if (closed && pending === 0) resolve({ mainPath, overlayPath });
-                        });
-                    });
-                }
-                
-                zipfile.readEntry();
-            });
-            zipfile.on('end', () => {
-                closed = true;
-                if (pending === 0) resolve({ mainPath, overlayPath });
-            });
-            zipfile.on('error', reject);
-        });
-    });
+  try {
+    for (const source of sources) {
+      const zip = await yauzl.openPromise(path.join(dir, source), { autoClose: false });
+      archives.push(zip);
+      for await (const entry of zip.eachEntry()) {
+        if (entry.fileName.startsWith('__MACOSX/')) continue;
+        const name = path.posix.basename(entry.fileName);
+        const member = { entry, zip };
+        if (/^memories_history\.(json|html)$/i.test(name)) {
+          histories.push(member);
+          continue;
+        }
+        const match = name.match(/^(\d{4}-\d\d-\d\d)_([\w-]+)[-_](main|overlay)\.(jpe?g|mp4|mov|m4v|png|webp)$/i);
+        if (!match) continue;
+        const [, day, rawId, part, ext] = match;
+        const id = rawId.toLowerCase();
+        const isMain = part.toLowerCase() === 'main';
+        const previous = isMain ? media.get(id)?.main : overlays.get(id);
+        if (previous) {
+          if (previous.entry.crc32 !== entry.crc32 || previous.entry.uncompressedSize !== entry.uncompressedSize) {
+            throw new Error('Two different files have the same memory ID. Select parts from just one export.');
+          }
+          continue;
+        }
+        if (isMain) {
+          const time = entry.getLastModDate({ timezone: 'UTC' }).getTime();
+          media.set(id, { id, day, time, video: /^(mp4|mov|m4v)$/i.test(ext), main: member });
+        } else {
+          overlays.set(id, member);
+        }
+      }
+    }
+    for (const item of media.values()) {
+      item.overlay = overlays.get(item.id);
+      overlays.delete(item.id);
+    }
+    return { media, histories, orphanCount: overlays.size, parts: archives.length, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
+// A legacy download URL can return a small ZIP instead of the image itself.
+export async function extractIndividualZip(zipPath: string, main: string, overlay: string, signal?: AbortSignal) {
+  const zip = await yauzl.openPromise(zipPath, { autoClose: false });
+  try {
+    let original: Member | undefined;
+    let layer: Member | undefined;
+    for await (const entry of zip.eachEntry()) {
+      if (entry.fileName.startsWith('__MACOSX/') || entry.fileName.endsWith('/')) continue;
+      const name = path.posix.basename(entry.fileName);
+      if (/overlay/i.test(name) || (/\.(png|webp)$/i.test(name) && !/main/i.test(name))) layer = { zip, entry };
+      else if (/\.(jpe?g|mp4|mov|m4v|png|webp)$/i.test(name)) original = { zip, entry };
+    }
+    if (!original) throw new Error('Downloaded ZIP contained no recognized media.');
+    await extractEntry(original, main, signal);
+    if (!layer) return 'none';
+    try {
+      await extractEntry(layer, overlay, signal);
+      return 'ready';
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return 'damaged';
+    }
+  } finally {
+    zip.close();
+  }
 }

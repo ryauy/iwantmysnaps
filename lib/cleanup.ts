@@ -106,7 +106,7 @@ async function getDirectorySize(dirPath: string): Promise<number> {
         totalSize += stat.size;
       }
     }
-  } catch (error) {
+  } catch {
     // ignore errors calculating size
   }
   

@@ -5,15 +5,10 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
 import { useState } from 'react';
+import type { ProgressState } from '../hooks/useProcessing';
 
 interface ProgressDashboardProps {
-  progress: {
-    processed: number;
-    total: number;
-    currentFile: string;
-    status: string;
-    errors: string[];
-  };
+  progress: ProgressState;
   onStop: () => void;
   isStopped?: boolean;
   onContinue?: () => void;
@@ -27,15 +22,15 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
   
   const percentage =
     progress.total > 0
-      ? Math.round((progress.processed / progress.total) * 100)
+      ? Math.floor((progress.processed / progress.total) * 100)
       : 0;
   
   const getStatusIcon = (status: string, fileName: string) => {
       const lowerStatus = status.toLowerCase();
       const lowerFile = fileName.toLowerCase();
 
-      if (lowerStatus.includes('download')) return <Cloud className="w-6 h-6 text-blue-500 animate-bounce" />;
-      if (lowerStatus.includes('merge') || lowerStatus.includes('overlay')) return <Sparkles className="w-6 h-6 text-yellow-500 animate-spin" />;
+      if (!isStopped && lowerStatus.includes('download')) return <Cloud className="w-6 h-6 text-blue-500 animate-bounce" />;
+      if (lowerStatus.includes('merg') || lowerStatus.includes('overlay')) return <Sparkles className="w-6 h-6 text-yellow-500 animate-spin" />;
       if (lowerFile.endsWith('.mp4') || lowerFile.endsWith('.mov')) return <Film className="w-6 h-6 text-purple-500" />;
       if (lowerFile.endsWith('.jpg') || lowerFile.endsWith('.png')) return <ImageIcon className="w-6 h-6 text-green-500" />;
       
@@ -43,16 +38,16 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
   };
 
   return (
-    <div className="flex flex-col gap-6 h-full max-w-2xl mx-auto justify-center">
+    <div className="mx-auto flex w-full min-w-0 max-w-2xl flex-col justify-center gap-4 sm:gap-6">
       
       {/* Main Status Card */}
       <Card className="overflow-hidden border-[var(--border-subtle)] shadow-md">
          {/* Hero Progress Section */}
-         <div className="bg-[var(--accent)]/30 p-8 flex flex-col items-center justify-center gap-6 border-b border-[var(--border-subtle)]">
+         <div className="bg-[var(--accent)]/30 p-5 sm:p-8 flex flex-col items-center justify-center gap-6 border-b border-[var(--border-subtle)]">
              <div className="relative">
-                 {/* Decorative Ring */}
-                 <div className="w-48 h-48 rounded-full border-[6px] border-[var(--border-subtle)] flex items-center justify-center bg-[var(--bg-card)]">
-                     <div className="flex flex-col items-center">
+                 <div className="size-40 rounded-full p-[6px] sm:size-48"
+                     style={{ background: `conic-gradient(var(--primary) ${percentage}%, var(--border-subtle) 0)` }}>
+                     <div className="flex size-full flex-col items-center justify-center rounded-full bg-[var(--bg-card)]">
                          <span className="text-5xl font-black tracking-tighter tabular-nums">
                             {percentage}%
                          </span>
@@ -71,7 +66,7 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
              </div>
 
              <div className="w-full max-w-md space-y-2">
-                 <Progress value={percentage} className="h-3" />
+                 <Progress value={percentage} className="h-3" aria-label="memories processed" />
                  <div className="flex justify-between text-xs font-medium text-[var(--text-secondary)] uppercase tracking-wide">
                      <span>processed</span>
                      <span>{progress.processed} / {progress.total}</span>
@@ -80,22 +75,28 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
          </div>
 
          {/* Current Activity Section */}
-         <div className="p-6 bg-[var(--bg-card)]">
-             <div className="flex items-center gap-4">
+         <div className="bg-[var(--bg-card)] p-4 sm:p-6">
+             <div className="mx-auto flex w-full max-w-md items-center gap-3 sm:gap-4">
                  <div className="w-12 h-12 rounded-xl bg-[var(--accent)] flex items-center justify-center shrink-0 border border-[var(--border-subtle)]">
-                     {getStatusIcon(progress.status, progress.currentFile)}
+                     {isStopped && !progress.currentFile ? <Square className="size-5" /> : getStatusIcon(progress.status, progress.currentFile)}
                  </div>
                  <div className="min-w-0 flex-1">
                      <h3 className="font-bold text-lg truncate">
-                         {isStopped ? "paused" : (progress.status || "ready")}
+                         {isStopped && progress.currentFile ? "current file" : (progress.status || "ready")}
                      </h3>
-                     <p className="text-sm text-[var(--text-secondary)] truncate font-mono">
+                     <p className="break-all font-mono text-xs text-[var(--text-secondary)] sm:text-sm">
                          {progress.currentFile || "waiting for task..."}
                      </p>
                  </div>
              </div>
          </div>
       </Card>
+
+      {progress.warnings.length > 0 && (
+          <p className="rounded-lg border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900 [overflow-wrap:anywhere] dark:border-orange-800/60 dark:bg-orange-950/40 dark:text-orange-300">
+              {progress.warnings.at(-1)}
+          </p>
+      )}
 
       {/* Errors / Issues */}
       {progress.errors.length > 0 && (
@@ -135,14 +136,14 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
       {/* Controls */}
       <div className="flex justify-center">
          {isStopped ? (
-            <div className="flex gap-4 w-full max-w-sm">
+            <div className="grid w-full max-w-sm grid-cols-2 gap-3">
                 {onContinue && (
-                    <Button onClick={onContinue} size="lg" className="flex-1 font-bold shadow-lg">
+                    <Button onClick={onContinue} size="lg" className="min-w-0 px-2 font-bold shadow-sm">
                         <Play className="w-5 h-5 mr-2 fill-current" /> resume
                     </Button>
                 )}
                 {onDownload && (
-                    <Button variant="outline" onClick={onDownload} size="lg" className="flex-1 font-bold">
+                    <Button variant="outline" onClick={onDownload} size="lg" className="min-w-0 px-2 font-bold">
                         <Check className="w-5 h-5 mr-2" /> finish
                     </Button>
                 )}
@@ -167,7 +168,7 @@ export default function ProgressDashboard({ progress, onStop, isStopped, onConti
                     )}
                     {onRestart && (
                         <Button onClick={() => {
-                            if (confirm('Are you sure you want to stop and restart? Progress will be lost.')) {
+                            if (confirm('Stop and go back to upload? Unfinished items will be skipped.')) {
                                 onRestart();
                             }
                         }} variant="outline" size="sm" className="w-full hover:bg-destructive/10 hover:text-destructive hover:border-destructive/50">

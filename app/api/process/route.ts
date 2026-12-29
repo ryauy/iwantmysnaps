@@ -1,301 +1,150 @@
+import { canAccess, outputFolder } from '@/lib/desktop';
 import { NextRequest } from 'next/server';
-import path from 'path';
-import os from 'os';
+import path from 'node:path';
+import os from 'node:os';
 import fs from 'fs-extra';
-import yauzl from 'yauzl';
 import pLimit from 'p-limit';
-import { checkFfmpeg } from '@/lib/image-processing';
-import { indexZip, getZipFile, isZipFile, ZipIndexEntry } from '@/lib/zip';
-import { formatSSE, generateUniqueFilenames, isValidSessionId, isMemoryVideo } from '@/lib/utils';
-import { processMemoryItem, MemoryEntry } from '@/lib/processor';
+import { openExport } from '@/lib/zip';
+import { formatSSE, generateUniqueFilenames, isValidSessionId } from '@/lib/utils';
+import { processMemoryItem } from '@/lib/processor';
+import type { MemoryEntry } from '@/lib/history';
+
+// A fast resume can arrive while the previous request is still closing its
+// streams. Only one writer at a time may publish files for this session.
+const writers = new Map<string, Promise<void>>();
+
+interface Issue {
+  error?: string;
+  warnings?: string[];
+  localCopyFailed?: boolean;
+}
 
 export async function GET(req: NextRequest) {
-  const searchParams = req.nextUrl.searchParams;
-  const sessionId = searchParams.get('sessionId');
-  const timezone = searchParams.get('timezone');
-  const limitParam = searchParams.get('limit');
-  const limit = limitParam ? parseInt(limitParam) : null;
-  const offsetParam = searchParams.get('offset');
-  const offset = offsetParam ? parseInt(offsetParam) : 0;
-  const photosOffsetParam = searchParams.get('photosOffset');
-  const photosOffset = photosOffsetParam ? parseInt(photosOffsetParam) : 0;
-  const videosOffsetParam = searchParams.get('videosOffset');
-  const videosOffset = videosOffsetParam ? parseInt(videosOffsetParam) : 0;
-  const saveLocal = searchParams.get('saveLocal') === 'true';
-  const organizeByMonth = searchParams.get('organizeByMonth') === 'true';
-  const organizeByDay = searchParams.get('organizeByDay') === 'true';
-  const concurrencyParam = searchParams.get('concurrency');
-  const concurrency = concurrencyParam ? parseInt(concurrencyParam) : 4;
-
-  if (!isValidSessionId(sessionId)) {
-    return new Response('Invalid sessionId', { status: 400 });
-  }
-
+  if (!canAccess(req)) return new Response('Forbidden', { status: 403 });
+  const params = req.nextUrl.searchParams;
+  const sessionId = params.get('sessionId');
+  if (!isValidSessionId(sessionId)) return new Response('Invalid session.', { status: 400 });
   const tempDir = path.join(os.tmpdir(), 'exportsnaps', sessionId);
-  const memoriesPath = path.join(tempDir, 'memories.json');
-  const zipPath = path.join(tempDir, 'upload.zip');
-  
-  // decide output directory: specific local folder or temp folder for zipping
-  const processedDir = path.join(tempDir, 'processed'); // always process to temp for zip
-  const localOutputDir = path.join(process.cwd(), 'memories_output');
+  const manifest = path.join(tempDir, 'memories.json');
+  if (!await fs.pathExists(manifest)) return new Response('Session expired. Select your files again.', { status: 404 });
 
-  if (!fs.existsSync(memoriesPath)) {
-    return new Response('Session not found', { status: 404 });
+  const timezone = params.get('timezone') || 'UTC';
+  const limit = Number(params.get('limit'));
+  const offset = Number(params.get('offset'));
+  const concurrency = Number(params.get('concurrency') || 4);
+  if (![limit, offset, concurrency].every(n => Number.isSafeInteger(n) && n >= 0) || concurrency < 1 || concurrency > 5) {
+    return new Response('Invalid processing limits.', { status: 400 });
   }
-
-  let memories: unknown;
-  try {
-    memories = await fs.readJson(memoriesPath);
-  } catch (e) {
-    return new Response('Failed to read memories.json: invalid JSON', { status: 400 });
+  const summaryOnly = params.get('summary') === 'true';
+  const saveLocal = params.get('saveLocal') === 'true';
+  const destination = saveLocal && !summaryOnly ? await outputFolder(tempDir) : undefined;
+  if (saveLocal && !summaryOnly && !destination) {
+    return new Response('Choose a folder for this export first.', { status: 409 });
   }
-
-  if (!Array.isArray(memories)) {
-    return new Response('memories.json must contain an array', { status: 400 });
-  }
-
-  await fs.ensureDir(processedDir);
-
+  const organizeByMonth = params.get('organizeByMonth') === 'true';
+  const organizeByDay = params.get('organizeByDay') === 'true';
+  const folder = path.join(tempDir, 'processed');
+  const cancelled = new AbortController();
+  const signal = AbortSignal.any([req.signal, cancelled.signal]);
   const encoder = new TextEncoder();
+
   const stream = new ReadableStream({
-    async start(controller) {
-      const send = (data: unknown) => {
-        // check if controller is closed or request is aborted
-        if (req.signal.aborted || controller.desiredSize === null) {
-          return;
-        }
+    start(controller) {
+      const send = (event: object) => {
+        if (!signal.aborted) controller.enqueue(encoder.encode(formatSSE(event)));
+      };
+
+      async function run() {
+        if (signal.aborted) return;
+        const all: MemoryEntry[] = await fs.readJson(manifest);
+        const memories = limit ? all.slice(0, limit) : all;
+        const total = memories.length;
+        const filenames = generateUniqueFilenames(memories, timezone);
+        const errorsFile = path.join(tempDir, 'errors.json');
+        const issuesFile = path.join(tempDir, 'issues.json');
+        const issues: Record<string, Issue> = await fs.pathExists(issuesFile) ? await fs.readJson(issuesFile) : {};
+        const errors: string[] = [];
+        const warnings: string[] = [];
+        let processed = 0, photos = 0, videos = 0, localFailures = 0;
+        const progress = (status: string, currentFile = '') =>
+          send({ type: 'progress', processed, total, currentFile, status, photos, videos });
+        progress(summaryOnly ? 'Checking saved files' : 'Reading ZIP parts');
+        const bundle = summaryOnly ? null : await openExport(tempDir);
         try {
-          controller.enqueue(encoder.encode(formatSSE(data)));
-        } catch (err) {
-          // controller already closed, ignore
-          if (err instanceof TypeError && err.message.includes('closed')) {
-            return;
-          }
-          throw err;
-        }
-      };
-
-      const errorsPath = path.join(tempDir, 'errors.json');
-      const errorList: string[] = [];
-      
-      // Keep errors in memory and write periodically or at end to avoid race conditions
-      // Writing to file inside parallel loop causes races/locks.
-      const saveError = (error: string) => {
-        errorList.push(error);
-      };
-
-      let zipfile: yauzl.ZipFile | null = null;
-      let zipIndex: Map<string, ZipIndexEntry> | null = null;
-      // cache created directories to avoid repetitive fs.ensureDir calls
-      const createdDirs = new Set<string>();
-
-      try {
-        // determine the full scope of what we want to process (limit applies here)
-        const scopeMemories = limit ? memories.slice(0, limit) : memories;
-        const total = scopeMemories.length;
-        
-        // generate filenames for the entire scope to ensure consistency
-        const scopeFilenames = generateUniqueFilenames(scopeMemories, timezone);
-
-        // now apply offset for resumption
-        const memoriesToProcess = scopeMemories.slice(offset);
-        const filenamesToProcess = scopeFilenames.slice(offset);
-
-        // counters
-        let processedCount = offset;
-        let photosCount = photosOffset;
-        let videosCount = videosOffset;
-
-        send({ type: 'progress', processed: processedCount, total, currentFile: 'Initializing...', status: 'Starting' });
-
-        const hasFfmpeg = await checkFfmpeg();
-        if (!hasFfmpeg) {
-            send({ type: 'error', message: 'FFmpeg not found! Please install FFmpeg to continue.' });
-            controller.close();
-            return;
-        }
-
-        // check if using input zip (backup)
-        if (fs.existsSync(zipPath)) {
-            send({ type: 'progress', processed: processedCount, total, currentFile: 'Validating ZIP...', status: 'Validating' });
-            const isValidZip = await isZipFile(zipPath);
-            if (!isValidZip) {
-                send({ type: 'error', message: 'Uploaded ZIP file is corrupted or invalid' });
-                controller.close();
-                return;
-            }
-            
-            send({ type: 'progress', processed: processedCount, total, currentFile: 'Indexing ZIP...', status: 'Indexing' });
+          const queue = pLimit(concurrency);
+          await Promise.all(memories.map((memory, index) => queue(async () => {
+            if (signal.aborted) return;
+            const filename = filenames[index];
+            const sub = path.join(organizeByMonth ? filename.slice(0, 7) : '', organizeByDay ? filename.slice(0, 10) : '');
+            const processedDir = path.join(folder, sub);
+            const localOutputDir = destination ? path.join(destination, sub) : undefined;
             try {
-                zipIndex = await indexZip(zipPath);
-                zipfile = await getZipFile(zipPath);
-            } catch (e) {
-                send({ type: 'error', message: `Failed to open ZIP file: ${e instanceof Error ? e.message : String(e)}` });
-                if (zipfile) zipfile.close();
-                controller.close();
-                return;
+              // Resume from files, not client-reported counters. A last item
+              // may have finished just as the browser stopped listening.
+              const alreadySaved = await fs.pathExists(path.join(processedDir, filename));
+              if (!alreadySaved) {
+                const previousError = issues[filename]?.error;
+                if (summaryOnly || (previousError && index < offset)) {
+                  if (previousError) {
+                    errors.push(previousError);
+                    processed++;
+                  }
+                  return;
+                }
+                const result = await processMemoryItem({
+                  memory, filename, tempDir, processedDir, localOutputDir, signal, timezone,
+                  media: memory.localId ? bundle?.media.get(memory.localId) : undefined,
+                  onProgress: status => progress(status, filename),
+                });
+                if (result.warnings.length) issues[filename] = result;
+                else delete issues[filename];
+              }
+              const issue = issues[filename];
+              if (issue?.localCopyFailed) localFailures++;
+              for (const warning of issue?.warnings || []) {
+                const message = filename + ' — ' + warning;
+                warnings.push(message);
+                if (!alreadySaved) send({ type: 'warning', message });
+              }
+              if (memory['Media Type'] === 'Image') photos++;
+              else videos++;
+              processed++;
+              progress('Done', filename);
+            } catch (error) {
+              if (signal.aborted) return;
+              const reason = error instanceof Error ? error.message : 'Processing failed.';
+              const message = filename + ' — ' + reason;
+              issues[filename] = { error: message };
+              errors.push(message);
+              send({ type: 'error', message });
+              processed++;
+              progress('Error', filename);
             }
+          })));
+        } finally {
+          bundle?.close();
+          if (!summaryOnly) {
+            await fs.writeJson(issuesFile, issues);
+            await fs.writeJson(errorsFile, Object.values(issues).flatMap(issue => issue.error ? [issue.error] : []));
+          }
         }
-
-        // prepare formatters outside the loop to save cpu
-        const formatOptions: Intl.DateTimeFormatOptions = {
-            timeZone: timezone || 'UTC',
-            year: 'numeric',
-            month: '2-digit',
-        };
-        const monthFormatter = new Intl.DateTimeFormat('en-CA', formatOptions);
-        const dayFormatter = new Intl.DateTimeFormat('en-CA', { ...formatOptions, day: '2-digit' });
-
-        // Parallel processing with limited concurrency
-        // Concurrency 4 provides good balance between speed and avoiding 429s/resource exhaustion
-        const limitQueue = pLimit(concurrency > 0 ? concurrency : 4);
-
-        const tasks = memoriesToProcess.map((memory, i) => {
-            return limitQueue(async () => {
-                if (req.signal.aborted) return;
-
-                const mem = memory as MemoryEntry;
-                const absoluteIndex = offset + i;
-                const filename = filenamesToProcess[i];
-                const dateStr = mem['Date'];
-                const type = mem['Media Type'];
-
-                // validate required fields
-                if (!dateStr || typeof dateStr !== 'string') {
-                    const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Date field`;
-                    send({ type: 'error', message: errorMsg });
-                    saveError(errorMsg);
-                    processedCount++;
-                    if (!req.signal.aborted) {
-                        send({ type: 'progress', processed: processedCount, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
-                    }
-                    return;
-                }
-                
-                if (!type || typeof type !== 'string') {
-                    const errorMsg = `Memory ${absoluteIndex + 1}: Missing or invalid Media Type field`;
-                    send({ type: 'error', message: errorMsg });
-                    saveError(errorMsg);
-                    processedCount++;
-                    if (!req.signal.aborted) {
-                        send({ type: 'progress', processed: processedCount, total, currentFile: '', status: 'Error', photos: photosCount, videos: videosCount });
-                    }
-                    return;
-                }
-
-                let dateObj = new Date(dateStr);
-                if (isNaN(dateObj.getTime())) {
-                    dateObj = new Date();
-                }
-
-                // determine subfolders
-                let relativePath = '';
-                
-                const getFolderDate = (formatter: Intl.DateTimeFormat) => {
-                    try {
-                        return formatter.format(dateObj);
-                    } catch {
-                            const iso = dateObj.toISOString();
-                            // simple fallback
-                            if (formatter.resolvedOptions().day) return iso.slice(0, 10);
-                            return iso.slice(0, 7);
-                    }
-                };
-
-                if (organizeByMonth) {
-                    const monthFolder = getFolderDate(monthFormatter);
-                    relativePath = path.join(relativePath, monthFolder);
-                }
-
-                if (organizeByDay) {
-                    const dayFolder = getFolderDate(dayFormatter);
-                    relativePath = path.join(relativePath, dayFolder);
-                }
-
-                try {
-                    const result = await processMemoryItem({
-                        memory: mem,
-                        absoluteIndex,
-                        filename,
-                        tempDir,
-                        processedDir,
-                        localOutputDir,
-                        zipfile,
-                        zipIndex,
-                        saveLocal,
-                        relativePath,
-                        createdDirs,
-                        onProgress: (status) => {
-                            // Debounce or reduce frequency of progress updates if needed, but for now send all
-                            send({ type: 'progress', processed: processedCount, total, currentFile: filename, status });
-                        },
-                        signal: req.signal
-                    });
-
-                    // success
-                    processedCount++;
-                    if (result.isPhoto) photosCount++;
-                    else videosCount++;
-
-                    if (!req.signal.aborted) {
-                        send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Done', photos: photosCount, videos: videosCount });
-                    }
-
-                } catch (err: unknown) {
-                    // Check if aborted
-                    if (req.signal.aborted || (err instanceof Error && (err.message === 'Aborted' || err.message.includes('SIGKILL') || err.message.includes('ffmpeg was killed')))) {
-                        return; // Exit task on abort
-                    }
-
-                    const errorMessage = err instanceof Error ? err.message : String(err);
-                    const fullError = `Failed ${filename}: ${errorMessage}`;
-                    
-                    // Only log actual errors
-                    console.error(`Processing failed for ${filename}:`, err);
-                    send({ type: 'error', message: fullError });
-                    saveError(fullError);
-
-                    // Increment processed count for errors
-                    processedCount++;
-                    
-                    if (!req.signal.aborted) {
-                        send({ type: 'progress', processed: processedCount, total, currentFile: filename, status: 'Error', photos: photosCount, videos: videosCount });
-                    }
-                }
-            });
-        });
-
-        await Promise.all(tasks);
-
-        // save final error list
-        try {
-            await fs.writeJson(errorsPath, errorList);
-        } catch (e) {
-            console.warn('Failed to save errors.json', e);
-        }
-        
-        send({ type: 'complete', errorCount: errorList.length });
-        if (zipfile) zipfile.close();
-        controller.close();
-
-      } catch (error: unknown) {
-        // skip logging if aborted (expected when pausing)
-        if (!req.signal.aborted && !(error instanceof Error && error.message === 'Aborted')) {
-          console.error('Process error:', error);
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          send({ type: 'error', message: 'Fatal processing error: ' + errorMessage });
-        }
-        if (zipfile) zipfile.close();
-        controller.close();
+        send({ type: 'complete', photos, videos, total, processed, errors, warnings, localFailures,
+          errorCount: errors.length, warningCount: warnings.length });
       }
-    }
+
+      const previous = writers.get(sessionId) ?? Promise.resolve();
+      const job = previous.then(run).catch(error => {
+        send({ type: 'fatal', message: error instanceof Error ? error.message : 'Could not process the export.' });
+      }).finally(() => {
+        if (writers.get(sessionId) === job) writers.delete(sessionId);
+        if (!cancelled.signal.aborted) controller.close();
+      });
+      writers.set(sessionId, job);
+    },
+    cancel() { cancelled.abort(); },
   });
 
   return new Response(stream, {
-    headers: {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-    },
+    headers: { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' },
   });
 }

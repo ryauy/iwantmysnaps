@@ -1,83 +1,52 @@
-import { exiftool } from 'exiftool-vendored';
-import { parseISO } from 'date-fns';
+import { spawn } from 'node:child_process';
+import { DefaultExiftoolArgs, ExifTool, exiftool } from 'exiftool-vendored';
 
-// Increase max listeners to prevent warnings in dev mode when reloading
-if (process.getMaxListeners() < 20) {
-  process.setMaxListeners(20);
+// Dynamic resolution of vendored Perl files is unavailable in Next's standalone bundle.
+const binary = process.env.IWANT_EXIFTOOL_PATH;
+const writer = binary
+  ? new ExifTool({
+      exiftoolPath: binary,
+      // The default factory opens a console over the desktop app on Windows.
+      ...(process.platform === 'win32' && {
+        processFactory: () => spawn(binary, DefaultExiftoolArgs, {
+          windowsHide: true,
+          env: {
+            LANG: 'C', NODE_ENV: process.env.NODE_ENV, SystemRoot: process.env.SystemRoot,
+            TEMP: process.env.TEMP, TMP: process.env.TMP,
+          },
+        }),
+      }),
+    })
+  : exiftool;
+
+function coordinates(location?: string) {
+  const match = location?.match(/(-?\d+\.?\d*),\s*(-?\d+\.?\d*)\s*$/);
+  if (!match) return;
+  const latitude = Number(match[1]);
+  const longitude = Number(match[2]);
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return;
+  return { GPSLatitude: latitude, GPSLongitude: longitude };
 }
 
-export async function writeMetadata(filePath: string, dateStr: string, locationStr?: string): Promise<void> {
-  try {
-    if (!dateStr || typeof dateStr !== 'string') {
-      console.warn(`Invalid date string for metadata: ${dateStr}`);
-      return;
-    }
-
-    let date: Date;
-    try {
-      date = parseISO(dateStr);
-      if (isNaN(date.getTime())) {
-        console.warn(`Invalid date format for metadata: ${dateStr}`);
-        return;
+// EXIF stores a wall clock plus an offset. QuickTime's numeric dates use UTC.
+// Derive the actual offset for this instant, including daylight-saving changes.
+export async function writeMetadata(filePath: string, date: Date, zone: string, location?: string) {
+  const utc = date.toISOString().slice(0, 19).replace(/-/g, ':').replace('T', ' ');
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone, timeZoneName: 'longOffset', hour: '2-digit',
+  }).formatToParts(date);
+  const offset = parts.find(p => p.type === 'timeZoneName')?.value.replace('GMT', '') || '+00:00';
+  const minutes = (Number(offset.slice(1, 3)) * 60 + Number(offset.slice(4))) * (offset.startsWith('-') ? -1 : 1);
+  const wallTime = new Date(date.getTime() + minutes * 60000).toISOString().slice(0, 19).replace(/-/g, ':').replace('T', ' ');
+  const gps = coordinates(location);
+  const tags = filePath.endsWith('.mp4')
+    ? {
+        'QuickTime:CreateDate': utc, 'QuickTime:ModifyDate': utc,
+        TrackCreateDate: utc, TrackModifyDate: utc, MediaCreateDate: utc, MediaModifyDate: utc,
+        'UserData:DateTimeOriginal': wallTime + offset, 'Keys:CreationDate': wallTime + offset,
+        ...(gps && { 'Keys:GPSCoordinates': gps.GPSLatitude + ' ' + gps.GPSLongitude }),
       }
-    } catch (e) {
-      console.warn(`Failed to parse date for metadata: ${dateStr}`, e);
-      return;
-    }
-    
-    // ExifTool expects format: "YYYY:MM:DD HH:MM:SS"
-    // We convert the ISO string (UTC) to this format.
-    const iso = date.toISOString();
-    const exifDate = iso.slice(0, 19).replace(/-/g, ':').replace('T', ' ');
-    
-    // construct tags object
-    const tags: Record<string, string | number> = {
-      AllDates: exifDate,
-      DateTimeOriginal: exifDate,
-      CreateDate: exifDate,
-      FileModifyDate: exifDate, // Also update the file system modification time
-    };
-
-    // parse location - handles both "lat, lon" and "Latitude, Longitude: lat, lon" formats
-    if (locationStr && typeof locationStr === 'string' && locationStr.includes(',')) {
-      try {
-        // extract coordinates from "Latitude, Longitude: lat, lon" format if present
-        const coordMatch = locationStr.match(/(-?\d+\.?\d*),\s*(-?\d+\.?\d*)$/);
-        if (coordMatch) {
-          const lat = parseFloat(coordMatch[1]);
-          const lon = parseFloat(coordMatch[2]);
-          if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
-            tags.GPSLatitude = lat;
-            tags.GPSLongitude = lon;
-          } else {
-            console.warn(`Invalid GPS coordinates: ${locationStr}`);
-          }
-        } else {
-          // fallback to original parsing for simple "lat, lon" format
-          const parts = locationStr.split(',').map(s => parseFloat(s.trim()));
-          if (parts.length >= 2) {
-            const lat = parts[0];
-            const lon = parts[1];
-            if (!isNaN(lat) && !isNaN(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180) {
-              tags.GPSLatitude = lat;
-              tags.GPSLongitude = lon;
-            } else {
-              console.warn(`Invalid GPS coordinates: ${locationStr}`);
-            }
-          }
-        }
-      } catch (e) {
-        console.warn(`Failed to parse location: ${locationStr}`, e);
-      }
-    }
-
-    await exiftool.write(filePath, tags, { writeArgs: ['-overwrite_original'] });
-  } catch (error) {
-    console.error(`Metadata error for ${filePath}:`, error);
-    // don't fail the whole process if metadata fails
-  }
-}
-
-export async function cleanupExif() {
-    await exiftool.end();
+    : { AllDates: wallTime, OffsetTimeOriginal: offset, OffsetTimeDigitized: offset, OffsetTime: offset };
+  const result = await writer.write(filePath, { ...tags, ...gps }, { writeArgs: ['-overwrite_original'] });
+  if (!result.updated && !result.unchanged) throw new Error('Could not update metadata.');
 }

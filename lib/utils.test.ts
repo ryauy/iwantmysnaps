@@ -16,6 +16,7 @@ describe('extractIdFromUrl', () => {
     expect(extractIdFromUrl(null)).toBeNull();
     expect(extractIdFromUrl(undefined)).toBeNull();
     expect(extractIdFromUrl('not-a-url')).toBeNull();
+    expect(extractIdFromUrl('https://example.invalid/?uid=12345678-1234-1234-1234-1234567890ab')).toBeNull();
   });
 });
 

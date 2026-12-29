@@ -1,18 +1,8 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 
-interface ProgressState {
-  processed: number;
-  total: number;
-  currentFile: string;
-  status: string;
-  errors: string[];
-  photos: number;
-  videos: number;
-}
-
-interface Config {
+export interface Config {
   timezone: string;
   limit: number;
   saveLocal: boolean;
@@ -21,154 +11,91 @@ interface Config {
   concurrency: number;
 }
 
+export interface ProgressState {
+  processed: number;
+  total: number;
+  currentFile: string;
+  status: string;
+  errors: string[];
+  warnings: string[];
+  localFailures: number;
+  photos: number;
+  videos: number;
+}
+
 interface UseProcessingProps {
   sessionId: string;
   config: Config;
-  onComplete?: () => void;
+  onComplete: () => void;
 }
 
+const initial: ProgressState = {
+  processed: 0, total: 0, currentFile: '', status: 'idle',
+  errors: [], warnings: [], localFailures: 0, photos: 0, videos: 0,
+};
+
 export function useProcessing({ sessionId, config, onComplete }: UseProcessingProps) {
-  const [progress, setProgress] = useState<ProgressState>({
-    processed: 0,
-    total: 0,
-    currentFile: '',
-    status: 'idle',
-    errors: [],
-    photos: 0,
-    videos: 0,
-  });
-  
+  const [progress, setProgress] = useState(initial);
   const [isStopped, setIsStopped] = useState(false);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const active = useRef<AbortController | null>(null);
 
-  // cleanup on unmount
-  useEffect(() => {
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-    };
-  }, []);
+  useEffect(() => () => active.current?.abort(), []);
 
-  // load errors from disk on mount/when sessionId changes
-  useEffect(() => {
-    const loadErrors = async () => {
-      if (!sessionId) return;
-      
-      try {
-        const res = await fetch(`/api/errors?sessionId=${sessionId}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.errors && Array.isArray(data.errors)) {
-            setProgress(prev => ({ ...prev, errors: data.errors }));
-          }
-        }
-      } catch (e) {
-        console.warn('Failed to load errors:', e);
-      }
-    };
-    
-    loadErrors();
-  }, [sessionId]);
-
-  const stopProcessing = useCallback(() => {
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-      abortControllerRef.current = null;
-    }
+  function stopProcessing() {
+    active.current?.abort();
+    active.current = null;
     setIsStopped(true);
     setProgress(prev => ({ ...prev, status: 'stopped' }));
-  }, []);
+  }
 
-  const startProcessing = useCallback(async (offset: number = 0) => {
-    // abort existing request if any
-    if (abortControllerRef.current) {
-      abortControllerRef.current.abort();
-    }
-    
-    setIsStopped(false);
-    
+  async function startProcessing(offset = 0, summaryOnly = false) {
+    active.current?.abort();
     const controller = new AbortController();
-    abortControllerRef.current = controller;
-    
-    const safeOffset = typeof offset === 'number' ? offset : 0;
-    const url = `/api/process?sessionId=${sessionId}&timezone=${config.timezone}&limit=${config.limit}&saveLocal=${config.saveLocal}&organizeByMonth=${config.organizeByMonth}&organizeByDay=${config.organizeByDay}&concurrency=${config.concurrency}&offset=${safeOffset}&photosOffset=${progress.photos}&videosOffset=${progress.videos}`;
+    active.current = controller;
+    setIsStopped(false);
+    if (!offset && !summaryOnly) setProgress(initial);
 
+    const params = new URLSearchParams({ sessionId, offset: String(offset) });
+    if (summaryOnly) params.set('summary', 'true');
+    for (const [key, value] of Object.entries(config)) params.set(key, String(value));
     try {
-      const response = await fetch(url, {
-        signal: controller.signal,
-      });
-
-      if (!response.ok || !response.body) {
-        throw new Error(`Processing failed: ${response.statusText}`);
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
+      const response = await fetch('/api/process?' + params, { signal: controller.signal });
+      if (!response.ok || !response.body) throw new Error((await response.text()).slice(0, 240) || 'Processing failed.');
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let pending = '';
+      while (active.current === controller) {
         const { value, done } = await reader.read();
-        if (done) break;
-
-        const chunk = decoder.decode(value, { stream: true });
-        buffer += chunk;
-        
-        const lines = buffer.split('\n');
-        // keep the last part as it might be incomplete, unless the chunk ended with a newline
-        buffer = lines.pop() || ''; 
-
+        if (active.current !== controller) return;
+        if (done) throw new Error('The connection closed before the export finished.');
+        pending += value;
+        const lines = pending.split('\n');
+        pending = lines.pop() || '';
         for (const line of lines) {
-            if (line.trim() === '') continue;
-            if (line.startsWith('data: ')) {
-                try {
-                    const data = JSON.parse(line.slice(6));
-                    
-                    if (data.type === 'progress') {
-                        setProgress((prev) => ({
-                            ...prev,
-                            processed: data.processed,
-                            total: data.total,
-                            currentFile: data.currentFile,
-                            status: data.status,
-                            photos: data.photos !== undefined ? data.photos : prev.photos,
-                            videos: data.videos !== undefined ? data.videos : prev.videos,
-                        }));
-                    } else if (data.type === 'complete') {
-                        if (abortControllerRef.current === controller) {
-                            abortControllerRef.current = null;
-                        }
-                        onComplete?.();
-                        return; // exit loop
-                    } else if (data.type === 'error') {
-                        setProgress((prev) => ({
-                            ...prev,
-                            errors: [...prev.errors, data.message],
-                        }));
-                    }
-                } catch (e) {
-                    console.warn('Failed to parse SSE data:', line);
-                }
-            }
+          if (!line.startsWith('data: ')) continue;
+          const event = JSON.parse(line.slice(6));
+          if (event.type === 'fatal') throw new Error(event.message);
+          if (event.type === 'error' || event.type === 'warning') {
+            const key = event.type === 'error' ? 'errors' : 'warnings';
+            setProgress(prev => ({ ...prev, [key]: [...prev[key], event.message] }));
+          } else if (event.type === 'progress') {
+            setProgress(prev => ({ ...prev, ...event }));
+          } else if (event.type === 'complete') {
+            // The final counts include any file saved during an interruption.
+            setProgress(prev => ({ ...prev, ...event }));
+            onComplete();
+            return;
+          }
         }
       }
-    } catch (err: unknown) {
-        if (err instanceof Error && err.name === 'AbortError') {
-            console.log('Processing aborted');
-        } else {
-            console.error('Processing error:', err);
-        }
+    } catch (error) {
+      if (active.current !== controller || controller.signal.aborted) return;
+      const message = error instanceof Error ? error.message : 'Processing was interrupted.';
+      setProgress(prev => ({ ...prev, status: 'interrupted', errors: [...prev.errors, message] }));
+      setIsStopped(true);
     } finally {
-        if (abortControllerRef.current === controller) {
-            abortControllerRef.current = null;
-        }
+      if (active.current === controller) active.current = null;
     }
-  }, [sessionId, config, progress.photos, progress.videos, onComplete]);
+  }
 
-  return {
-    progress,
-    isStopped,
-    startProcessing,
-    stopProcessing
-  };
+  return { progress, isStopped, startProcessing, stopProcessing };
 }

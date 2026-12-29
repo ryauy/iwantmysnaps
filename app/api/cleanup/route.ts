@@ -1,13 +1,16 @@
+import { canAccess } from '@/lib/desktop';
 import { NextRequest, NextResponse } from 'next/server';
 import { cleanupOldSessions, cleanupSession } from '@/lib/cleanup';
 import { isValidSessionId } from '@/lib/utils';
 
 export async function POST(req: NextRequest) {
+  if (!canAccess(req)) return new Response('Forbidden', { status: 403 });
   try {
     const body = await req.json();
     const { sessionId, cleanupAll } = body;
 
     if (cleanupAll) {
+      if (process.env.IWANT_DESKTOP_TOKEN) return new Response('Forbidden', { status: 403 });
       // cleanup all sessions (set maxAge to 0 to clean everything)
       const stats = await cleanupOldSessions(0); // 0 = clean all sessions
       return NextResponse.json({ 

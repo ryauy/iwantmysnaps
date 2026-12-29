@@ -1,224 +1,148 @@
-import path from 'path';
+import path from 'node:path';
 import fs from 'fs-extra';
-import yauzl from 'yauzl';
-import { extractEntry, extractIndividualZip, ZipIndexEntry, isZipFile } from '@/lib/zip';
-import { extractIdFromUrl } from '@/lib/utils';
-import { downloadFile } from '@/lib/downloader';
-import { mergeImages, mergeVideos } from '@/lib/image-processing';
-import { writeMetadata } from '@/lib/metadata';
-
-export interface MemoryEntry {
-  'Date': string;
-  'Media Type': string;
-  'Location'?: string;
-  'Download Link'?: string;
-  'Media Download Url'?: string;
-  'Download Request Body'?: string | Record<string, unknown>;
-  'Headers'?: Record<string, string>;
-  [key: string]: unknown;
-}
+import sharp from 'sharp';
+import { extractEntry, extractIndividualZip, isZipFile, type Media } from './zip';
+import { downloadFile } from './downloader';
+import { mergeImages, mergeVideos, readVideo } from './image-processing';
+import { writeMetadata } from './metadata';
+import type { MemoryEntry } from './history';
 
 interface ProcessContext {
   memory: MemoryEntry;
-  absoluteIndex: number;
+  media?: Media;
   filename: string;
   tempDir: string;
   processedDir: string;
-  localOutputDir: string;
-  zipfile: yauzl.ZipFile | null;
-  zipIndex: Map<string, ZipIndexEntry> | null;
-  saveLocal: boolean;
-  relativePath: string;
+  localOutputDir?: string;
+  timezone: string;
   onProgress: (status: string) => void;
-  createdDirs: Set<string>;
-  signal?: AbortSignal;
+  signal: AbortSignal;
 }
 
-export async function processMemoryItem(ctx: ProcessContext): Promise<{ isPhoto: boolean }> {
-    const { 
-        memory: mem, 
-        absoluteIndex, 
-        filename, 
-        tempDir, 
-        processedDir, 
-        localOutputDir, 
-        zipfile, 
-        zipIndex, 
-        saveLocal, 
-        relativePath, 
-        onProgress,
-        createdDirs,
-        signal
-    } = ctx;
-
-    const type = mem['Media Type'];
-    const typeStr = typeof type === 'string' ? type.toLowerCase() : '';
-    const isVideo = typeStr.includes('video');
-    const isPhoto = !isVideo;
-    const ext = isVideo ? 'mp4' : 'jpg';
-    
-    // prefer "media download url" (direct aws link) over "download link"
-    const mediaDownloadUrl = mem['Media Download Url'];
-    const downloadLink = mediaDownloadUrl || mem['Download Link'];
-    const idFromUrl = extractIdFromUrl(downloadLink) || extractIdFromUrl(mem['Download Link']);
-    
-    const id = absoluteIndex.toString().padStart(5, '0');
-    
-    const targetDir = path.join(processedDir, relativePath);
-    if (targetDir !== processedDir && !createdDirs.has(targetDir)) {
-        await fs.ensureDir(targetDir);
-        createdDirs.add(targetDir);
+async function retrieve(ctx: ProcessContext, main: string, overlay: string) {
+  const { memory, media, signal, onProgress } = ctx;
+  if (memory.localId) {
+    if (!media) throw new Error('The ZIP part containing this file is missing.');
+    onProgress('Extracting');
+    await extractEntry(media.main, main, signal);
+    if (!media.overlay) return 'none';
+    try {
+      await extractEntry(media.overlay, overlay, signal);
+      return 'ready';
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return 'damaged';
     }
+  }
 
-    const finalPath = path.join(targetDir, filename);
-    const tempMainPath = path.join(tempDir, `${id}_main.${ext}`);
-    const tempOverlayPath = path.join(tempDir, `${id}_overlay.png`);
-    const tempDownloadPath = path.join(tempDir, `${id}_download_raw`);
+  const direct = memory['Media Download Url'];
+  const fallback = memory['Download Link'];
+  const url = direct || fallback;
+  if (!url) throw new Error('Missing file and download link.');
+  const raw = main + '.download';
+  onProgress('Downloading');
+  const body = memory['Download Request Body'];
+  try {
+    await downloadFile(url, raw, body ? 'POST' : 'GET', body, memory.Headers, signal);
+  } catch (error) {
+    if (signal.aborted || !direct || !fallback || direct === fallback) throw error;
+    onProgress('Retrying download');
+    await downloadFile(fallback, raw, 'GET', undefined, memory.Headers, signal);
+  }
+  if (await isZipFile(raw)) return extractIndividualZip(raw, main, overlay, signal);
+  await fs.rename(raw, main);
+  return 'none';
+}
 
-    onProgress('Processing');
-
-    let hasOverlay = false;
-    let mainEntry = null;
-    let overlayEntry = null;
-
-    // 1. try to find in input zip first
-    if (zipIndex && idFromUrl && zipIndex.has(idFromUrl)) {
-        const record = zipIndex.get(idFromUrl);
-        if (record) {
-          mainEntry = record.main || null;
-          overlayEntry = record.overlay || null;
-        }
+// A second export may contain a different photo taken at exactly the same
+// second. Never overwrite a previous local backup, even on concurrent saves.
+async function saveLocal(file: string, dir: string, filename: string, time: Date) {
+  await fs.ensureDir(dir);
+  const { name, ext } = path.parse(filename);
+  for (let i = 0; ; i++) {
+    const target = path.join(dir, i ? name + '-' + i + ext : filename);
+    try {
+      await fs.copyFile(file, target, fs.constants.COPYFILE_EXCL);
+      await fs.utimes(target, time, time);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
     }
+  }
+}
 
-    if (mainEntry && zipfile) {
-        onProgress('Extracting');
-        await extractEntry(zipfile, mainEntry, tempMainPath);
-        
-        if (overlayEntry) {
-            try {
-                await extractEntry(zipfile, overlayEntry, tempOverlayPath);
-                hasOverlay = true;
-            } catch { /* ignore */ }
-        }
-    } else {
-        // 2. fallback to download
-        if (!downloadLink || typeof downloadLink !== 'string') {
-          throw new Error('No download link available and not found in ZIP');
-        }
-        
-        try {
-          new URL(downloadLink);
-        } catch {
-          throw new Error(`Invalid download URL format: ${downloadLink}`);
-        }
-        
-        onProgress('Downloading');
-        
-        const downloadBody = mem['Download Request Body'];
-        const method = downloadBody ? 'POST' : 'GET';
-        const headers = mem['Headers'];
+export async function processMemoryItem(ctx: ProcessContext) {
+  const { memory, filename, onProgress, signal } = ctx;
+  const isPhoto = memory['Media Type'] === 'Image';
+  const warnings: string[] = [];
+  let localCopyFailed = false;
+  const work = await fs.mkdtemp(path.join(ctx.tempDir, 'item-'));
+  const main = path.join(work, isPhoto ? 'main.jpg' : 'main.mp4');
+  const overlay = path.join(work, 'overlay.png');
+  const result = path.join(work, filename);
+  const finalPath = path.join(ctx.processedDir, filename);
+  try {
+    const layer = await retrieve(ctx, main, overlay);
+    signal.throwIfAborted();
 
-        const fallbackLink = mediaDownloadUrl ? mem['Download Link'] : null;
-        
-        try {
-          await downloadFile(downloadLink, tempDownloadPath, method, downloadBody, headers, signal);
-        } catch (error) {
-          const errorMessage = error instanceof Error ? error.message : String(error);
-          const isNetworkError = 
-            errorMessage.includes('HTTP 500') || 
-            errorMessage.includes('HTTP 502') || 
-            errorMessage.includes('HTTP 503') || 
-            errorMessage.includes('HTTP 504') || 
-            errorMessage.includes('HTTP 429') || 
-            errorMessage.includes('ETIMEDOUT') || 
-            errorMessage.includes('ECONNRESET') ||
-            errorMessage.includes('Network error');
-
-          if (isNetworkError && mediaDownloadUrl && fallbackLink && typeof fallbackLink === 'string') {
-            onProgress('Retrying Download');
-            try {
-              // exponential backoff-ish: wait 2s before retry
-              await new Promise(resolve => setTimeout(resolve, 2000));
-              await downloadFile(fallbackLink, tempDownloadPath, 'GET', undefined, headers, signal);
-            } catch (fallbackError) {
-              throw error; // throw original error to show what actually failed first
-            }
-          } else {
-            throw error;
-          }
-        }
-        
+    const image = isPhoto ? await sharp(main).metadata().catch(() => {
+      throw new Error('Could not read the photo. Check the export or download link.');
+    }) : null;
+    const video = !isPhoto ? await readVideo(main, signal).catch(error => {
+      signal.throwIfAborted();
+      if (error.code === 'ENOENT') throw new Error('Install FFmpeg with ffprobe to read videos.');
+      throw new Error('Could not read the video. Check the export or download link.');
+    }) : null;
+    let merged = false;
+    if (layer === 'ready') {
+      onProgress('Merging');
+      try {
+        if (video) await mergeVideos(main, video, overlay, result, signal);
+        else await mergeImages(main, overlay, result);
+        merged = true;
+      } catch {
+        signal.throwIfAborted();
+        await fs.remove(result);
+      }
     }
-    
-    // Continuing download logic...
-    if (!mainEntry) {
-         if (signal?.aborted) throw new Error('Aborted');
-         if (await isZipFile(tempDownloadPath)) {
-            onProgress('Unzipping');
-            const extractionDir = path.join(tempDir, `${id}_extract`);
-            await fs.ensureDir(extractionDir);
-            
-            const { mainPath: extractedMain, overlayPath: extractedOverlay } = await extractIndividualZip(tempDownloadPath, extractionDir);
-            
-            if (extractedMain) {
-                await fs.move(extractedMain, tempMainPath, { overwrite: true });
-                if (extractedOverlay) {
-                    await fs.move(extractedOverlay, tempOverlayPath, { overwrite: true });
-                    hasOverlay = true;
-                }
-            } else {
-                throw new Error('Downloaded zip contained no recognized media');
-            }
-            await fs.remove(extractionDir);
-        } else {
-            await fs.move(tempDownloadPath, tempMainPath, { overwrite: true });
-        }
-        await fs.remove(tempDownloadPath);
+    if (!merged) {
+      if (layer !== 'none') warnings.push('Saved without the caption because the overlay could not be read or merged.');
+      if (image && image.format !== 'jpeg') {
+        await sharp(main).autoOrient().keepExif().jpeg({ quality: 95 }).toFile(result);
+      } else {
+        // Headers alone can survive a truncated JPEG. Force a decode without
+        // recompressing the user's original when there is no caption.
+        if (image) await sharp(main, { failOn: 'truncated' }).resize(1, 1).raw().toBuffer().catch(() => {
+          throw new Error('Photo data is damaged. Download the original ZIP again.');
+        });
+        await fs.rename(main, result);
+      }
     }
-
-    // merge or copy
-    if (hasOverlay) {
-        onProgress('Merging');
-        try {
-            if (ext === 'mp4') {
-                await mergeVideos(tempMainPath, tempOverlayPath, finalPath, signal);
-            } else {
-                await mergeImages(tempMainPath, tempOverlayPath, finalPath);
-            }
-        } catch (mergeErr) {
-            if (signal?.aborted || (mergeErr instanceof Error && mergeErr.message === 'Aborted')) {
-                throw mergeErr;
-            }
-            console.warn(`Merge failed for ${filename}, falling back to original`, mergeErr);
-            onProgress('Merge Failed (Copying)');
-            // move original to final path (much faster than copy)
-            await fs.move(tempMainPath, finalPath, { overwrite: true });
-        }
-    } else {
-        // no overlay - just move the file (instant rename)
-        await fs.move(tempMainPath, finalPath, { overwrite: true });
+    signal.throwIfAborted();
+    const date = new Date(memory.Date);
+    if (!memory.unverified) {
+      onProgress('Tagging');
+      try {
+        await writeMetadata(result, date, ctx.timezone, memory.Location);
+      } catch {
+        warnings.push('Saved the media, but could not restore all date and location tags.');
+      }
     }
-
-    // metadata
-    onProgress('Tagging');
-    const location = mem['Location'];
-    const dateStr = mem['Date'];
-    const dateObj = new Date(dateStr); // Assumed valid by caller
-    await writeMetadata(finalPath, dateObj.toISOString(), typeof location === 'string' ? location : undefined);
-
-    // copy to local if needed
-    if (saveLocal) {
-        const localTargetDir = path.join(localOutputDir, relativePath);
-        if (!createdDirs.has(localTargetDir)) {
-            await fs.ensureDir(localTargetDir);
-            createdDirs.add(localTargetDir);
-        }
-        await fs.copy(finalPath, path.join(localTargetDir, filename));
+    signal.throwIfAborted();
+    await fs.ensureDir(ctx.processedDir);
+    await fs.utimes(result, date, date);
+    // Only completed files ever appear in the download.
+    await fs.rename(result, finalPath);
+    if (ctx.localOutputDir) {
+      try {
+        await saveLocal(finalPath, ctx.localOutputDir, filename, date);
+      } catch {
+        localCopyFailed = true;
+        warnings.push('Could not save the local copy. Download the ZIP to keep this file.');
+      }
     }
-
-    // cleanup temp files
-    await fs.remove(tempMainPath);
-    if (hasOverlay) await fs.remove(tempOverlayPath);
-
-    return { isPhoto };
+    return { warnings, localCopyFailed };
+  } finally {
+    await fs.remove(work);
+  }
 }

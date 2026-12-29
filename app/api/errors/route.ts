@@ -1,3 +1,4 @@
+import { canAccess } from '@/lib/desktop';
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs-extra';
 import path from 'path';
@@ -5,6 +6,7 @@ import os from 'os';
 import { isValidSessionId } from '@/lib/utils';
 
 export async function GET(req: NextRequest) {
+  if (!canAccess(req)) return new Response('Forbidden', { status: 403 });
   const searchParams = req.nextUrl.searchParams;
   const sessionId = searchParams.get('sessionId');
 

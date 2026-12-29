@@ -1,303 +1,188 @@
 'use client';
 
-import { Download, Package, AlertCircle, Trash2, Check } from 'lucide-react';
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { useState } from 'react';
+import { FolderOpen, Download, Package, AlertCircle, Trash2, Check } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { useEffect, useState } from 'react';
+import { desktop, native } from '../desktop';
+import type { ProgressState } from '../hooks/useProcessing';
 
 interface DownloadCardProps {
-  onDownload?: () => void;
-  isPreparing: boolean;
-  errors?: string[];
-  saveLocal?: boolean;
-  onStartOver?: () => void;
-  summary?: {
-    total: number;
-    photos: number;
-    videos: number;
-    processed: number;
-    errors?: number;
-    originalPhotos?: number;
-    originalVideos?: number;
-  };
+  onDownload: () => Promise<boolean | void>;
+  sessionId?: string;
+  destination?: string;
+  progress: ProgressState;
+  notices: string[];
+  selectedTotal: number;
+  saveLocal: boolean;
+  onStartOver: () => void;
+  onCleanup: () => Promise<boolean>;
 }
 
-export default function DownloadCard({ onDownload, isPreparing, errors = [], saveLocal = false, onStartOver, summary }: DownloadCardProps) {
-  const [showAllErrors, setShowAllErrors] = useState(false);
-  const [isCleaning, setIsCleaning] = useState(false);
-  const [isCleanedUp, setIsCleanedUp] = useState(false);
-  const [hasDownloaded, setHasDownloaded] = useState(false);
-  const hasErrors = errors.length > 0;
+function Issues({ title, items }: { title: string; items: string[] }) {
+  const [expanded, setExpanded] = useState(false);
+  if (!items.length) return null;
+  return (
+    <Card className="border-orange-200 bg-orange-50 dark:border-orange-800/60 dark:bg-orange-950/40">
+      <CardContent className="flex items-start gap-3 p-4 text-orange-800 dark:text-orange-300">
+        <AlertCircle className="mt-0.5 size-5 shrink-0" />
+        <div className="min-w-0 flex-1 space-y-2">
+          <h3 className="font-bold">{title}</h3>
+          <ul className="max-h-64 space-y-3 overflow-auto text-sm leading-relaxed [overflow-wrap:anywhere]">
+            {(expanded ? items : items.slice(0, 2)).map((message, i) => {
+              const divider = message.indexOf(' — ');
+              return (
+                <li key={i}>
+                  {divider > 0 && <span className="block font-mono text-xs font-semibold">{message.slice(0, divider)}</span>}
+                  {divider > 0 ? message.slice(divider + 3) : message}
+                </li>
+              );
+            })}
+          </ul>
+          {items.length > 2 && (
+            <button onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="text-xs font-bold uppercase tracking-wider underline">
+              {expanded ? 'show less' : 'show all ' + items.length}
+            </button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
-  const handleDownload = () => {
-    if (isCleanedUp) return;
-    setHasDownloaded(true);
-    onDownload?.();
-  };
+export default function DownloadCard({
+  onDownload, sessionId = '', destination, progress, notices, selectedTotal, saveLocal, onStartOver, onCleanup,
+}: DownloadCardProps) {
+  const [cleaning, setCleaning] = useState(false);
+  const [cleaned, setCleaned] = useState(false);
+  const [requested, setRequested] = useState(false);
+  const [isPreparing, setPreparing] = useState(false);
+  const [problem, setProblem] = useState('');
+  const { photos, videos, total, processed, errors, warnings } = progress;
+  const saved = photos + videos;
+  const trial = total < selectedTotal;
+  const local = saveLocal && progress.localFailures < saved;
+  const bridge = desktop();
+  const isDesktop = !!bridge;
+  const fileManager = bridge?.fileManager || 'Finder';
+  const needsZip = !!saved && (!saveLocal || progress.localFailures > 0) && !requested;
+  const partial = processed < total || errors.length > 0;
+  const details = warnings.length + errors.length + notices.length;
+  const review = partial || details > 0;
+  const title = !saved ? 'no files saved' : partial ? 'partial export'
+    : review ? 'check your export' : trial ? 'test export ready' : local ? 'all done!' : 'ready for download';
 
-  const handleCleanup = async () => {
-    if (!confirm('If you already have your downloaded files, you can safely remove the temporary files made during processing to free up disk space. Continue?')) {
-      return;
-    }
+  useEffect(() => {
+    if (isDesktop && !needsZip) void native('release', sessionId).catch(() => {});
+  }, [isDesktop, needsZip, sessionId]);
 
-    setIsCleaning(true);
+  function restart() {
+    if (isDesktop && needsZip && !confirm('Some files are only in the temporary ZIP. Start over without saving them?')) return;
+    onStartOver();
+  }
+
+  async function download() {
+    setPreparing(true);
+    setProblem('');
     try {
-      const res = await fetch('/api/cleanup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cleanupAll: true }),
-      });
-      
-      const data = await res.json();
-      if (data.success) {
-        setIsCleanedUp(true);
-        alert(`Cleaned up ${data.deleted} session${data.deleted !== 1 ? 's' : ''}`);
-      } else {
-        alert('Cleanup failed: ' + (data.message || 'Unknown error'));
-      }
+      if (await onDownload() !== false) setRequested(true);
     } catch (error) {
-      alert('Cleanup failed: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      setProblem(error instanceof Error ? error.message : 'Could not start the download. Please try again.');
     } finally {
-      setIsCleaning(false);
+      setPreparing(false);
     }
-  };
+  }
+
+  async function clearSession() {
+    if (!confirm(isDesktop ? 'Remove the temporary copies? Files you saved will stay in place.' : 'Wait until the download finishes and check your files. This will remove the temporary files for this export and disable the ZIP download.')) return;
+    setCleaning(true);
+    if (await onCleanup()) {
+      setCleaned(true);
+      setProblem('');
+    } else setProblem('Could not remove the temporary files. Please try again.');
+    setCleaning(false);
+  }
 
   return (
-    <div className="w-full h-full flex flex-col gap-6 max-w-2xl mx-auto">
-      <Card className="flex flex-col justify-center items-center bg-[var(--bg-card)] border-[var(--border-subtle)]">
-        <CardContent className="flex flex-col items-center justify-center p-12 text-center space-y-8 max-w-md">
-          
+    <div className="mx-auto flex h-full w-full max-w-2xl flex-col gap-4">
+      <Card>
+        <CardContent className="mx-auto flex w-full max-w-md flex-col items-center gap-5 p-5 text-center sm:gap-6 sm:p-10">
           <div className="relative">
-              <div className="absolute inset-0 bg-[var(--primary)] blur-2xl opacity-20 rounded-full" />
-              <div className="relative w-32 h-32 bg-[var(--primary)] rounded-full flex items-center justify-center border-4 border-[var(--bg-card)] shadow-xl">
-                   <Package className="w-16 h-16 text-black" />
-              </div>
-          </div>
-          
-          <div className="space-y-4">
-              <h2 className="text-3xl font-bold tracking-tight">
-                  {saveLocal ? 'all done!' : 'ready for download'}
-              </h2>
-              <p className="text-[var(--text-secondary)]">
-                  {saveLocal ? (
-                      <>
-                          your memories have been saved in your project directory to:
-                          <code className="block bg-[var(--bg-card)] px-4 py-3 rounded-lg font-mono text-sm border border-[var(--border-subtle)] mt-2">
-                              memories_output/
-                          </code>
-                      </>
-                  ) : (
-                    hasErrors ? (
-                      <>
-                        your memories have been successfully processed, except for <span className="font-medium">{errors.length} item{errors.length !== 1 ? 's' : ''}</span> that had issues
-                      </>
-                    ) : (
-                      <>
-                        your memories have been successfully processed!
-                      </>
-                    )
-                  )}
-              </p>
-              
-              {summary && (
-                  <div className="pt-2 text-sm text-[var(--text-secondary)] text-center">
-                      {hasErrors && summary.originalPhotos !== undefined && summary.originalVideos !== undefined ? (
-                          <p>
-                              you gave me{' '}
-                              {summary.originalPhotos > 0 && summary.originalVideos > 0 ? (
-                                  <>
-                                      <span className="font-medium">{summary.originalPhotos.toLocaleString()} photo{summary.originalPhotos !== 1 ? 's' : ''}</span>
-                                      {' and '}
-                                      <span className="font-medium">{summary.originalVideos.toLocaleString()} video{summary.originalVideos !== 1 ? 's' : ''}</span>
-                                  </>
-                              ) : summary.originalPhotos > 0 ? (
-                                  <span className="font-medium">{summary.originalPhotos.toLocaleString()} photo{summary.originalPhotos !== 1 ? 's' : ''}</span>
-                              ) : summary.originalVideos > 0 ? (
-                                  <span className="font-medium">{summary.originalVideos.toLocaleString()} video{summary.originalVideos !== 1 ? 's' : ''}</span>
-                              ) : null}
-                              {'. '} <br />
-                              this zip file contains{' '}
-                              {summary.photos > 0 && summary.videos > 0 ? (
-                                  <>
-                                      <span className="font-medium">{summary.photos.toLocaleString()} photo{summary.photos !== 1 ? 's' : ''}</span>
-                                      {' and '}
-                                      <span className="font-medium">{summary.videos.toLocaleString()} video{summary.videos !== 1 ? 's' : ''}</span>
-                                  </>
-                              ) : summary.photos > 0 ? (
-                                  <span className="font-medium">{summary.photos.toLocaleString()} photo{summary.photos !== 1 ? 's' : ''}</span>
-                              ) : summary.videos > 0 ? (
-                                  <span className="font-medium">{summary.videos.toLocaleString()} video{summary.videos !== 1 ? 's' : ''}</span>
-                              ) : (
-                                  'no media'
-                              )}
-                          </p>
-                      ) : (
-                          <p>
-                              this zip file contains{' '}
-                              {summary.photos > 0 && summary.videos > 0 ? (
-                                  <>
-                                      <span className="font-medium">{summary.photos.toLocaleString()} photo{summary.photos !== 1 ? 's' : ''}</span>
-                                      {' and '}
-                                      <span className="font-medium">{summary.videos.toLocaleString()} video{summary.videos !== 1 ? 's' : ''}</span>
-                              </>
-                          ) : summary.photos > 0 ? (
-                              <span className="font-medium">{summary.photos.toLocaleString()} photo{summary.photos !== 1 ? 's' : ''}</span>
-                          ) : summary.videos > 0 ? (
-                              <span className="font-medium">{summary.videos.toLocaleString()} video{summary.videos !== 1 ? 's' : ''}</span>
-                          ) : (
-                              'no media'
-                          )}
-                      </p>
-                      )}
-                  </div>
-              )}
+            <div className="absolute inset-0 rounded-full bg-[var(--primary)] opacity-20 blur-2xl" />
+            <div className="relative flex size-20 items-center sm:size-24 justify-center rounded-full border-4 border-[var(--bg-card)] bg-[var(--primary)] shadow-xl">
+              {review || !saved ? <AlertCircle className="size-10 text-black sm:size-12" /> : <Package className="size-10 text-black sm:size-12" />}
+            </div>
           </div>
 
-          {saveLocal ? (
-              <div className="grid gap-3 w-full">
-                  <Button
-                      onClick={handleDownload}
-                      disabled={isPreparing || isCleanedUp}
-                      size="lg"
-                      className="w-full h-16 text-lg font-bold shadow-lg hover:shadow-xl transition-all"
-                  >
-                      {isPreparing ? (
-                      <>creating zip...</>
-                      ) : isCleanedUp ? (
-                      <>
-                          <Trash2 className="w-5 h-5 mr-3" />
-                          files cleaned up
-                      </>
-                      ) : (
-                      <>
-                          <Download className="w-5 h-5 mr-3" />
-                          download zip (if you want)
-                      </>
-                      )}
-                  </Button>
-                  <Button
-                      onClick={onStartOver}
-                      size="lg"
-                      variant="outline"
-                      className="w-full h-12 text-lg font-bold"
-                  >
-                      start over
-                  </Button>
-                  <Button
-                      onClick={handleCleanup}
-                      disabled={isCleaning || isPreparing || isCleanedUp}
-                      variant="outline"
-                      size="sm"
-                      className="w-full text-sm"
-                  >
-                      {isCleaning ? (
-                      <>cleaning up...</>
-                      ) : isCleanedUp ? (
-                      <>
-                          <Check className="w-4 h-4 mr-2" />
-                          cleaned up
-                      </>
-                      ) : (
-                      <>
-                          <Trash2 className="w-4 h-4 mr-2" />
-                          clean up temp files
-                      </>
-                      )}
-                  </Button>
-              </div>
-          ) : (
+          <div className="w-full min-w-0 space-y-2 text-balance" role="status">
+            <h2 className="text-2xl font-bold tracking-tight sm:text-3xl">
+              {cleaned && !local ? 'temporary files removed' : title}
+            </h2>
+            {saved > 0 ? (
               <>
-                  <Button
-                      onClick={handleDownload}
-                      disabled={isPreparing || isCleanedUp}
-                      size="lg"
-                      className="w-full h-16 text-lg font-bold shadow-lg hover:shadow-xl transition-all"
-                  >
-                      {isPreparing ? (
-                      <>creating zip...</>
-                      ) : isCleanedUp ? (
-                      <>
-                          <Trash2 className="w-5 h-5 mr-3" />
-                          files cleaned up
-                      </>
-                      ) : (
-                      <>
-                          <Download className="w-5 h-5 mr-3" />
-                          download zip
-                      </>
-                      )}
-                  </Button>
-
-                  <Button
-                      onClick={handleCleanup}
-                      disabled={isCleaning || isPreparing || !hasDownloaded || isCleanedUp}
-                      variant="outline"
-                      size="sm"
-                      className="w-full text-sm"
-                      title={!hasDownloaded ? 'Download your files first' : undefined}
-                  >
-                      {isCleaning ? (
-                      <>cleaning up...</>
-                      ) : isCleanedUp ? (
-                      <>
-                          <Check className="w-4 h-4 mr-2" />
-                          cleaned up
-                      </>
-                      ) : (
-                      <>
-                          <Trash2 className="w-4 h-4 mr-2" />
-                          clean up temp files (safe after download)
-                      </>
-                      )}
-                  </Button>
+                <p className="font-medium tabular-nums">
+                  {photos} {photos === 1 ? 'photo' : 'photos'} · {videos} {videos === 1 ? 'video' : 'videos'}
+                </p>
+                {trial && <p className="text-sm">test mode included {total} of {selectedTotal.toLocaleString()} memories</p>}
+                {progress.localFailures > 0 && (
+                  <p className="text-sm font-medium text-orange-800 dark:text-orange-300">
+                    {progress.localFailures} {progress.localFailures === 1 ? 'file needs' : 'files need'} the ZIP download because the local copy failed.
+                  </p>
+                )}
+                {local && (
+                  <p className="text-sm text-[var(--text-secondary)] [overflow-wrap:anywhere]">saved in {isDesktop ? destination : <code>memories_output/</code>}</p>
+                )}
+                {processed < total && <p className="text-sm text-[var(--text-secondary)]">{total - processed} left to process</p>}
+                {details > 0 && (
+                  <p className="text-sm text-[var(--text-secondary)]">keep your original ZIPs until you’ve reviewed the details below</p>
+                )}
               </>
-          )}
+            ) : (
+              <p className="text-sm leading-relaxed text-[var(--text-secondary)] sm:text-base">
+                {processed < total && !errors.length ? 'processing stopped before the first file finished'
+                  : 'check the skipped files below, then try again with a fresh export'}
+              </p>
+            )}
+          </div>
+
+          <div className="grid w-full min-w-0 gap-3">
+            {isDesktop && local && (
+              <Button onClick={() => native('showFolder', sessionId).catch(() => setProblem('Could not open this folder in ' + fileManager + '.'))}
+                variant={needsZip ? 'outline' : 'default'} size="lg" className="h-14 w-full text-lg font-bold">
+                <FolderOpen className="mr-2 size-5" />
+                show in {fileManager}
+              </Button>
+            )}
+            {saved > 0 && !cleaned && (
+              <Button
+                onClick={download}
+                variant={isDesktop && local && !needsZip ? 'outline' : 'default'}
+                disabled={isPreparing || cleaning}
+                size="lg"
+                className="h-14 w-full text-lg font-bold shadow-lg hover:shadow-xl"
+              >
+                <Download className="mr-2 size-5" />
+                {isDesktop ? isPreparing ? 'saving ZIP…' : requested ? 'save another ZIP' : 'save ZIP'
+                  : isPreparing ? 'checking files…' : 'download ZIP'}
+              </Button>
+            )}
+            {problem && <p role="alert" className="text-sm text-red-700 dark:text-red-300">{problem}</p>}
+            <Button onClick={restart} disabled={cleaning || isPreparing} size="lg" variant={saved && (!cleaned || (local && isDesktop)) ? 'outline' : 'default'} className="h-12 w-full text-lg font-bold">
+              start over
+            </Button>
+            <Button
+              onClick={clearSession} disabled={cleaning || cleaned || isPreparing || needsZip}
+              variant="ghost" size="sm" className="h-10 w-full text-sm font-medium text-[var(--text-secondary)]"
+            >
+              {cleaned ? <Check className="mr-2 size-4" /> : <Trash2 className="mr-2 size-4" />}
+              {cleaning ? 'cleaning up…' : cleaned ? 'cleaned up' : 'clean up temp files'}
+            </Button>
+          </div>
         </CardContent>
       </Card>
-
-      {/* Errors Section */}
-      {hasErrors && (
-        <Card className="border-orange-200 bg-orange-50 dark:bg-orange-900/20">
-          <CardContent className="p-6">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-6 h-6 text-orange-600 dark:text-orange-400 mt-0.5 shrink-0" />
-              <div className="flex-1 space-y-3 min-w-0">
-                <div>
-                  <p className="font-bold text-orange-700 dark:text-orange-300 text-base">
-                    {errors.length} media item{errors.length !== 1 ? 's' : ''} failed to process
-                  </p>
-                  <p className="text-sm text-orange-600/80 dark:text-orange-400/80 mt-1">
-                    these items were skipped and won't be included in your download
-                  </p>
-                </div>
-                
-                <div className="mt-2 space-y-2 max-h-64 overflow-y-auto pr-2">
-                  {showAllErrors ? (
-                    errors.map((e, i) => (
-                      <div key={i} className="text-xs text-orange-600/80 dark:text-orange-400/80 border-l-2 border-orange-300 dark:border-orange-700 pl-3 py-1 font-mono bg-orange-100 dark:bg-orange-900/40 rounded break-words break-all">
-                        {e}
-                      </div>
-                    ))
-                  ) : (
-                    <div className="text-xs text-orange-600/80 dark:text-orange-400/80 border-l-2 border-orange-300 dark:border-orange-700 pl-3 py-1 font-mono bg-orange-100 dark:bg-orange-900/40 rounded break-words break-all">
-                      {errors[errors.length - 1]}
-                    </div>
-                  )}
-                </div>
-                
-                {errors.length > 1 && (
-                  <button 
-                    onClick={() => setShowAllErrors(!showAllErrors)}
-                    className="text-xs font-bold uppercase tracking-wider text-orange-700 dark:text-orange-300 hover:underline"
-                  >
-                    {showAllErrors ? "hide details" : `view all ${errors.length} errors`}
-                  </button>
-                )}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      <Issues title={errors.length + (errors.length === 1 ? ' file skipped' : ' files skipped')} items={errors} />
+      <Issues title="saved with issues" items={warnings} />
+      <Issues title="export details" items={notices} />
     </div>
   );
 }

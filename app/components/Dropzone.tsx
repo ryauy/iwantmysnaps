@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 
 interface DropzoneProps {
-  onFileSelect: (file: File) => void;
+  onFileSelect: (files: File[]) => void;
   useNativePicker?: boolean;
   onNativeClick?: () => void;
 }
@@ -31,7 +31,7 @@ export default function Dropzone({ onFileSelect, useNativePicker, onNativeClick 
       setIsDragging(false);
       const files = Array.from(e.dataTransfer.files);
       if (files.length > 0) {
-        onFileSelect(files[0]);
+        onFileSelect(files);
       }
     },
     [onFileSelect]
@@ -41,7 +41,8 @@ export default function Dropzone({ onFileSelect, useNativePicker, onNativeClick 
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const files = e.target.files;
       if (files && files.length > 0) {
-        onFileSelect(files[0]);
+        onFileSelect(Array.from(files));
+        e.target.value = '';
       }
     },
     [onFileSelect]
@@ -62,7 +63,7 @@ export default function Dropzone({ onFileSelect, useNativePicker, onNativeClick 
       onDrop={handleDrop}
       onClick={handleClick}
       className={cn(
-        "cursor-pointer group relative h-full w-full min-h-[400px] rounded-3xl border-2 border-dashed transition-all duration-300 overflow-hidden",
+        "cursor-pointer group relative h-full w-full min-h-[340px] sm:min-h-[400px] rounded-3xl border-2 border-dashed transition-all duration-300 overflow-hidden",
         isDragging
           ? "border-[var(--primary)] bg-[var(--primary)]/5"
           : "border-[var(--border-subtle)] hover:border-[var(--text-primary)] hover:bg-[var(--accent)]"
@@ -70,15 +71,18 @@ export default function Dropzone({ onFileSelect, useNativePicker, onNativeClick 
     >
         <input
           ref={fileInputRef}
+          onClick={event => event.stopPropagation()}
           type="file"
+          multiple
+          aria-label="choose Snapchat export files"
           className="hidden"
           accept=".json,.zip,.html"
           onChange={handleFileInput}
         />
         
-        <div className="absolute inset-0 flex flex-col items-center justify-center p-8 text-center gap-8">
+        <div className="flex h-full min-h-[336px] flex-col items-center justify-center gap-5 p-5 text-center sm:min-h-[396px] sm:gap-7 sm:p-8">
             <div className={cn(
-                "w-24 h-24 rounded-2xl flex items-center justify-center transition-all duration-300 border-2",
+                "size-20 shrink-0 sm:size-24 rounded-2xl flex items-center justify-center transition-all duration-300 border-2",
                 isDragging 
                     ? "bg-[var(--primary)] border-[var(--primary)] text-black rotate-12 scale-110 shadow-lg" 
                     : "bg-[var(--bg-card)] border-[var(--border-subtle)] text-[var(--text-secondary)] group-hover:scale-105 group-hover:border-[var(--text-primary)] group-hover:text-[var(--text-primary)]"
@@ -91,17 +95,17 @@ export default function Dropzone({ onFileSelect, useNativePicker, onNativeClick 
             </div>
 
             <div className="space-y-2 max-w-sm">
-                <h3 className="text-2xl font-bold tracking-tight">
-                    {isDragging ? "drop it like it's hot!" : "drag & drop memories"}
+                <h3 className="text-xl sm:text-2xl font-bold tracking-tight">
+                    {isDragging ? "drop all parts here" : "drag & drop memories"}
                 </h3>
-                <p className="text-[var(--text-secondary)]">
-                    upload your <code className="text-[var(--text-primary)] font-mono text-xs bg-[var(--border-subtle)] px-1 py-0.5 rounded">memories_history.json</code> or <code className="text-[var(--text-primary)] font-mono text-xs bg-[var(--border-subtle)] px-1 py-0.5 rounded">zip</code> file here.
+                <p className="text-balance text-sm text-[var(--text-secondary)] sm:text-base">
+                    choose all ZIP parts together, or a JSON or HTML history with download links
                 </p>
             </div>
 
-            <Button variant="outline" className="pointer-events-none mt-4 font-bold hover:bg-transparent">
+            <Button variant="outline" className="shrink-0 font-bold">
                 <File className="w-4 h-4 mr-2" />
-                select file
+                select files
             </Button>
         </div>
 

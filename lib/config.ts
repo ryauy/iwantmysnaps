@@ -7,6 +7,7 @@ export const config = {
   
   // max upload size in bytes (default: 5GB)
   maxUploadSize: 5 * 1024 * 1024 * 1024,
+  maxHistorySize: 128 * 1024 * 1024,
   
   // download timeout in milliseconds (default: 60s for large files)
   downloadTimeoutMs: 60000,

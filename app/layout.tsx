@@ -29,12 +29,12 @@ export default function RootLayout({
       >
         {children}
         <footer className="border-t border-[var(--border-subtle)] py-4 mt-auto">
-          <div className="container mx-auto max-w-4xl px-6 lg:px-12">
+          <div className="mx-auto w-full max-w-4xl px-4 sm:px-6 lg:px-10">
             <a
               href="https://github.com/ryauy"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-sm text-[var(--text-secondary)] hover:text-[var(--primary)] transition-colors underline"
+              className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors underline"
             >
              made by ryauy
             </a>

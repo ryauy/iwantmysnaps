@@ -1,93 +1,62 @@
+import { canAccess } from '@/lib/desktop';
 import { NextRequest, NextResponse } from 'next/server';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'node:crypto';
 import fs from 'fs-extra';
-import path from 'path';
-import os from 'os';
-import { Readable } from 'stream';
-import { pipeline } from 'stream/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { pipeline } from 'node:stream/promises';
 import { isZipFile } from '@/lib/zip';
+import { isValidSessionId } from '@/lib/utils';
 import { config } from '@/lib/config';
 
 export async function POST(req: NextRequest) {
-  const sessionId = uuidv4();
-  const tempDir = path.join(os.tmpdir(), 'exportsnaps', sessionId);
+  if (!canAccess(req)) return new Response('Forbidden', { status: 403 });
+  const previous = req.headers.get('x-session-id');
+  if (previous && !isValidSessionId(previous)) {
+    return NextResponse.json({ error: 'Invalid upload session.' }, { status: 400 });
+  }
+  const sessionId = previous || randomUUID();
+  const dir = path.join(os.tmpdir(), 'exportsnaps', sessionId);
+  const name = req.headers.get('x-file-name')?.toLowerCase() || '';
+  const type = req.headers.get('content-type')?.toLowerCase() || '';
+  const ext = name.match(/\.(zip|json|html)$/)?.[1] || ['zip', 'json', 'html'].find(e => type.includes(e));
+  if (!req.body || !ext) {
+    return NextResponse.json({ error: 'Choose Snapchat ZIPs or a JSON or HTML history.' }, { status: 400 });
+  }
+
+  // Each part gets its own private name. An incomplete upload never enters
+  // the collection that analysis reads.
+  const target = path.join(dir, randomUUID() + '.' + ext);
+  const partial = target + '.part';
+  if (previous && (!await fs.pathExists(dir) || await fs.pathExists(path.join(dir, 'memories.json')))) {
+    return NextResponse.json({ error: 'This upload has ended. Select all the parts again.' }, { status: 409 });
+  }
 
   try {
-    await fs.ensureDir(tempDir);
-
-    const fileName = req.headers.get('x-file-name') || '';
-    const contentType = req.headers.get('content-type') || '';
-    
-    let targetFilename = 'memories.json';
-    let isZip = false;
-
-    if (fileName.endsWith('.zip') || contentType.includes('zip')) {
-        targetFilename = 'upload.zip';
-        isZip = true;
-    } else if (fileName.endsWith('.html') || contentType.includes('html')) {
-        targetFilename = 'memories.html';
-    } else if (fileName.endsWith('memories_history.json') || fileName === 'memories.json' || contentType.includes('json')) {
-        targetFilename = 'memories_history.json';
-    }
-
-    const filePath = path.join(tempDir, targetFilename);
-
-    if (req.body) {
-        let uploadedBytes = 0;
-        const reader = req.body.getReader();
-        const sourceStream = new Readable({
-            async read() {
-                try {
-                    const { done, value } = await reader.read();
-                    if (done) {
-                        this.push(null);
-                        return;
-                    }
-                    uploadedBytes += value.length;
-                    if (uploadedBytes > config.maxUploadSize) {
-                        const maxGB = (config.maxUploadSize / (1024 * 1024 * 1024)).toFixed(1);
-                        this.destroy(new Error(`Upload exceeds size limit (${maxGB}GB)`));
-                        return;
-                    }
-                    this.push(Buffer.from(value));
-                } catch (e) {
-                    this.destroy(e as Error);
-                }
-            }
-        });
-
-        await pipeline(sourceStream, fs.createWriteStream(filePath));
-    } else {
-        return NextResponse.json({ error: 'No body provided' }, { status: 400 });
-    }
-
-    // validate file content matches expected type
-    if (isZip) {
-        const isValidZip = await isZipFile(filePath);
-        if (!isValidZip) {
-            await fs.remove(tempDir).catch(() => {});
-            return NextResponse.json({ error: 'Uploaded file is not a valid ZIP archive' }, { status: 400 });
+    if (!previous) await fs.ensureDir(dir, { mode: 0o700 });
+    const reader = req.body.getReader();
+    async function* chunks() {
+      let size = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > config.maxUploadSize) throw new Error('Each ZIP must be 5 GB or smaller.');
+          if (ext !== 'zip' && size > config.maxHistorySize) throw new Error('History file exceeds 128 MB.');
+          yield value;
         }
-    } else if (targetFilename.endsWith('.json')) {
-        try {
-            const content = await fs.readJson(filePath);
-            if (typeof content !== 'object' || content === null) {
-                await fs.remove(tempDir).catch(() => {});
-                return NextResponse.json({ error: 'Uploaded file is not valid JSON' }, { status: 400 });
-            }
-        } catch (e) {
-            await fs.remove(tempDir).catch(() => {});
-            return NextResponse.json({ error: 'Uploaded file contains invalid JSON' }, { status: 400 });
-        }
+      } finally {
+        reader.releaseLock();
+      }
     }
-
-    return NextResponse.json({ sessionId, isZip });
-  } catch (error: unknown) {
-    console.error('Upload error:', error);
-    // Cleanup on failure
-    await fs.remove(tempDir).catch(() => {});
-    
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    return NextResponse.json({ error: 'Upload failed: ' + errorMessage }, { status: 500 });
+    await pipeline(chunks(), fs.createWriteStream(partial, { mode: 0o600 }), { signal: req.signal });
+    if (ext === 'zip' && !await isZipFile(partial)) throw new Error('Invalid ZIP. Download this part again.');
+    if (ext === 'json' && !await fs.readJson(partial, { throws: false })) throw new Error('Invalid JSON history.');
+    await fs.rename(partial, target);
+    return NextResponse.json({ sessionId, isZip: ext === 'zip' });
+  } catch (error) {
+    await fs.remove(previous ? partial : dir).catch(() => {});
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Upload failed.' }, { status: 400 });
   }
 }
