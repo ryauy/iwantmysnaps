@@ -14,6 +14,6 @@ Open `iwantmysnaps.exe` directly. Windows may show a warning because the app is 
 2. Drag **all the ZIPs together** into iwantmysnaps. Leave them zipped.
 3. Click **choose folder & restore**. Check your saved photos and videos before deleting the original ZIPs.
 
-Files in your ZIPs work offline. If Snapchat included download links instead, the app uses them to fetch those files.
+Files in your ZIPs work offline. The app uses Snapchat links to fetch missing files. The desktop downloads automatically send [basic usage stats](HELP.md#what-does-the-app-share). Your files stay on your computer.
 
 [Help](HELP.md) · [Build from source](DEVELOPMENT.md) · [License](LICENSE)

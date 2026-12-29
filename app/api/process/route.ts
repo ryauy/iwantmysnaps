@@ -1,4 +1,5 @@
 import { canAccess, outputFolder } from '@/lib/desktop';
+import { desktopUsage } from '@/lib/usage';
 import { NextRequest } from 'next/server';
 import path from 'node:path';
 import os from 'node:os';
@@ -22,7 +23,7 @@ interface Issue {
 export async function GET(req: NextRequest) {
   if (!canAccess(req)) return new Response('Forbidden', { status: 403 });
   const params = req.nextUrl.searchParams;
-  const sessionId = params.get('sessionId');
+  const sessionId = params.get('sessionId') ?? '';
   if (!isValidSessionId(sessionId)) return new Response('Invalid session.', { status: 400 });
   const tempDir = path.join(os.tmpdir(), 'exportsnaps', sessionId);
   const manifest = path.join(tempDir, 'memories.json');
@@ -59,6 +60,8 @@ export async function GET(req: NextRequest) {
         const all: MemoryEntry[] = await fs.readJson(manifest);
         const memories = limit ? all.slice(0, limit) : all;
         const total = memories.length;
+        const usage = desktopUsage();
+        if (!offset && !summaryOnly) usage?.begin(sessionId, limit > 0);
         const filenames = generateUniqueFilenames(memories, timezone);
         const errorsFile = path.join(tempDir, 'errors.json');
         const issuesFile = path.join(tempDir, 'issues.json');
@@ -127,6 +130,11 @@ export async function GET(req: NextRequest) {
             await fs.writeJson(issuesFile, issues);
             await fs.writeJson(errorsFile, Object.values(issues).flatMap(issue => issue.error ? [issue.error] : []));
           }
+        }
+        if (usage && !signal.aborted) {
+          const recovered = photos + videos;
+          usage.finish(sessionId, total, processed, recovered, saveLocal ? recovered - localFailures : null);
+          void usage.flush();
         }
         send({ type: 'complete', photos, videos, total, processed, errors, warnings, localFailures,
           errorCount: errors.length, warningCount: warnings.length });

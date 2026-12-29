@@ -1,5 +1,7 @@
 # Desktop packages
 
+Source builds omit usage reporting by default. Official releases set `IWANT_STATS_URL` to an HTTPS collector ending in `/v1` at build time. This address is public in the binary. Never include credentials. Configured builds report usage automatically. See [usage stats](../ARCHITECTURE.md#desktop-usage-stats).
+
 ## Mac
 
 Build on Apple silicon with Xcode, Python 3.10+, Bun and Node 22.12 or newer. Run the commands from a Git checkout. The build copies the current app source into a clean temporary directory, installs the frozen dependencies, fetches checksum-pinned inputs and builds FFmpeg and FFprobe without Homebrew libraries. The runtime uses macOS WebKit and system Perl. There’s no user-side development setup.

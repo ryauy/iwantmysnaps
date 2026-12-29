@@ -42,6 +42,9 @@ sealed class Engine : IDisposable
         env["PORT"] = port;
         env["NEXT_TELEMETRY_DISABLED"] = "1";
         env["IWANT_DESKTOP_TOKEN"] = Token;
+        var appData = Environment.GetEnvironmentVariable("LOCALAPPDATA");
+        if (!String.IsNullOrEmpty(appData) && Path.IsPathRooted(appData))
+            env["IWANT_STATS_DIR"] = Path.Combine(appData, "iwantmysnaps");
         env["FFMPEG_PATH"] = Path.Combine(Root, "ffmpeg.exe");
         env["FFPROBE_PATH"] = Path.Combine(Root, "ffprobe.exe");
         env["IWANT_EXIFTOOL_PATH"] = Path.Combine(Root, "exif", "exiftool.exe");

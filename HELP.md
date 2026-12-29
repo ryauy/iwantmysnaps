@@ -22,6 +22,16 @@ No. When you start over or quit the desktop app, it removes its working copies. 
 
 If you turned off **save to a folder** or some files couldn’t be saved there, choose **save ZIP** before you start over or quit.
 
+## What does the app share?
+
+Starting with v0.1.2, the Mac and Windows downloads automatically report the first time you open the app and whether a restore saved all, some or none of your files. There is no in-app switch.
+
+Reports include Mac or Windows, the app version and a rough count of files saved (for example, 10–99). The app marks your first save once per local profile. Test mode skips restore reports. Each report has its own random receipt so retries count once.
+
+Reports exclude photos, videos, filenames, folder paths, GPS data, Snapchat links and account details. The service receives your IP address to handle the connection and limit requests. The stats database stores the day and report, with no IP address or device ID.
+
+If you're offline, the app can retry up to 32 unsent reports for seven days. Restoring files from your ZIPs works offline. The [local browser version](DEVELOPMENT.md) does not send usage reports.
+
 ## Why was something skipped?
 
 - **Expired links**. Request a fresh export from Snapchat. The app cannot renew old links.

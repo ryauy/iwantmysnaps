@@ -62,6 +62,8 @@ final class Engine {
             "HOME": work.path, "TMPDIR": work.path, "HOSTNAME": "127.0.0.1",
             "PORT": String(port), "NODE_ENV": "production", "NEXT_TELEMETRY_DISABLED": "1",
             "IWANT_DESKTOP_TOKEN": token, "IWANT_EXIFTOOL_PATH": metadata.path,
+            "IWANT_STATS_DIR": FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+                .first?.appendingPathComponent("iwantmysnaps", isDirectory: true).path ?? "",
             "FFMPEG_PATH": bin.appendingPathComponent("ffmpeg").path,
             "FFPROBE_PATH": bin.appendingPathComponent("ffprobe").path,
         ]

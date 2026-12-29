@@ -21,3 +21,5 @@ Use a separate Windows PowerShell process on an English Windows desktop. Start f
 The test checks the two synthetic ZIPs against their expected hashes, copies the EXE into a fresh folder, restricts PATH and drives its own window and native file dialogs. Leave that window alone until the test exits.
 
 It checks unauthorized access, restores both parts to a Unicode path and compares the reopened archive with the individual files. It verifies GPS and dates, pixels on the photo and every rotated video frame, and AAC audio. A second run checks ZIP-only saving, cancellation, the quit warning and shutdown cleanup. The test keeps its synthetic results and package copy in the scratch directory.
+
+The test uses a separate local profile. Builds configured for usage reporting automatically send synthetic test results when run. Use a test collector for these builds. Pass `-CheckUsage` to verify the first-open and first-save markers and access controls.

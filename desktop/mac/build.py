@@ -66,6 +66,8 @@ def stage(work):
         shutil.copyfile(path, source / name)
     env = {key: os.environ[key] for key in ("HOME", "PATH", "TMPDIR", "LANG") if key in os.environ}
     env.update(NEXT_TELEMETRY_DISABLED="1", IWANT_DESKTOP_BUILD="1")
+    if os.environ.get("IWANT_STATS_URL"):
+        env["IWANT_STATS_URL"] = os.environ["IWANT_STATS_URL"]
     run("bun", "install", "--frozen-lockfile", "--ignore-scripts", cwd=source, env=env)
     run("bun", "run", "build", cwd=source, env=env)
     return source

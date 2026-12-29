@@ -26,6 +26,16 @@ async function cleanup(sessionId: string) {
 }
 
 const packaged = process.env.NEXT_PUBLIC_IWANT_DESKTOP === '1';
+// This request goes only to the private loopback processor. It assigns a
+// fresh receipt for each restore and never forwards a session ID or path.
+function report(event: { opened: true } | { savedZip: string }) {
+  if (process.env.NEXT_PUBLIC_IWANT_REPORTS !== '1') return;
+  void fetch('/api/stats', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(event), keepalive: true,
+  }).catch(() => {});
+}
+
 const stepName = (step: string) => packaged && step === 'upload' ? 'import' : step;
 const steps = ['upload', 'settings', 'processing', 'results'] as const;
 type Step = typeof steps[number];
@@ -67,6 +77,7 @@ export default function Home() {
   });
 
   useEffect(() => {
+    report({ opened: true });
     try {
       const detectedZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       setConfig(prev => ({ ...prev, timezone: detectedZone }));
@@ -147,7 +158,11 @@ export default function Home() {
     // Check availability before navigating, without buffering the actual archive in the tab.
     const res = await fetch(url, { method: 'HEAD', cache: 'no-store' });
     if (!res.ok) throw new Error('The temporary files are unavailable. Start over with the original ZIPs.');
-    if (desktop()) return !!await native('saveZip', sessionId);
+    if (desktop()) {
+      const saved = !!await native('saveZip', sessionId);
+      if (saved) report({ savedZip: sessionId });
+      return saved;
+    }
     window.location.assign(url);
     return true;
   };

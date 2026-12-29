@@ -1,7 +1,8 @@
 # Run in a separate Windows PowerShell process from a short, writable scratch directory.
 # Uses only the packaged window and owned dialogs. No mouse, keys or debugging port.
 param([Parameter(Mandatory=$true)][string]$Fixtures,
-      [string]$Exe = "$PSScriptRoot\.work\iwantmysnaps.exe")
+      [string]$Exe = "$PSScriptRoot\.work\iwantmysnaps.exe",
+      [switch]$CheckUsage)
 $ErrorActionPreference = 'Stop'
 $Fixtures = (Resolve-Path -LiteralPath $Fixtures).Path
 $first = Join-Path $Fixtures 'first.zip'
@@ -83,6 +84,8 @@ function Import-Parts {
 
 $dir=(New-Item -Type Directory -Path (Join-Path $PWD ('test-'+[Guid]::NewGuid().ToString('N').Substring(0,8)))).FullName
 $env:TEMP=$env:TMP=$env:TMPDIR=$dir
+$env:LOCALAPPDATA=(New-Item -Type Directory -Path (Join-Path $dir 'user')).FullName
+$settings=Join-Path $env:LOCALAPPDATA 'iwantmysnaps\usage.sqlite'
 $target=Join-Path $dir 'iwantmysnaps.exe'
 Copy-Item -LiteralPath $Exe -Destination $target
 $env:PATH="$env:SystemRoot\System32;$env:SystemRoot"
@@ -108,6 +111,16 @@ try {
     $status=curl.exe --noproxy '*' -s -o NUL -w '%{response_code}' -X POST "$base/api/upload"
     if ($status -ne '403') {throw 'Anonymous access'}
     "$base anonymous HTTP $status"
+    if ($CheckUsage) {
+        $status=curl.exe --noproxy '*' -s -o NUL -w '%{response_code}' -X POST "$base/api/stats"
+        if ($status -ne '403') {throw 'Anonymous stats access'}
+        for ($i=0;$i -lt 40 -and !(Test-Path -LiteralPath $settings);$i++) { Start-Sleep -Milliseconds 150 }
+        if (!(Test-Path -LiteralPath $settings)) {throw 'Missing isolated first-open record'}
+        $notice=New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::NameProperty,'share usage stats')
+        if ([Windows.Automation.AutomationElement]::FromHandle($main).FindFirst([Windows.Automation.TreeScope]::Descendants,$notice)) {
+            throw 'Unexpected usage switch'
+        }
+    }
 
     Import-Parts
     $out=(New-Item -Type Directory -Path (Join-Path $dir ("Photos "+[char]233+" test"))).FullName
@@ -149,6 +162,11 @@ try {
     $null=Find-AppControl 'select files'
     if (Test-Path -LiteralPath $dest.DirectoryName) {throw 'Start over left this session on disk'}
     if (!(Test-Path -LiteralPath "$out\snapchat_memories.zip")) {throw 'Start over deleted a saved ZIP'}
+    if ($CheckUsage) {
+        & "$tools\node.exe" -e "const db=new (require('node:sqlite').DatabaseSync)(process.argv[1],{readOnly:true});const keys=db.prepare('SELECT key FROM flags ORDER BY key').all().map(r=>r.key).join(',');if(keys!=='opened,saved')throw Error('Expected one first open and one first save');db.close();" "$settings"
+        if ($LASTEXITCODE) {throw 'Missing profile counters'}
+        'Verified automatic first open and first save across restart'
+    }
     foreach ($file in $files) {
         if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $out $file.Name)).Hash) {throw 'Saved file changed after restart'}
     }

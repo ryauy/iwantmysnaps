@@ -34,6 +34,14 @@ Sessions live in `os.tmpdir()/exportsnaps/<session-id>/`. Uploaded ZIPs, histori
 
 The results screen keeps working files available for repeat ZIP saves. **Start over** calls `POST /api/cleanup` for just that session. The local server returns 409 while it is streaming a ZIP from that session. Native saves confirm success after writing the file. A browser download request cannot confirm that the user saved the ZIP, so the browser asks before discarding the results. Quitting a desktop app clears its working directory. Abandoned browser sessions can remain in the system temporary directory.
 
+## Desktop usage stats
+
+The desktop window notifies its authenticated loopback processor at `POST /api/stats` when the interface loads and when a native ZIP save succeeds. Release packages automatically send basic usage reports to a build-time HTTPS endpoint. Source builds omit it by default. There is no settings screen or background service.
+
+The processor keeps two local flags and a retry queue in `iwantmysnaps/usage.sqlite` under Application Support on Mac or Local AppData on Windows. First open and first save are counted once per local profile, including across updates. Resetting the local data can count a profile again. Each report gets an independent random receipt. No stable user or device identifier is sent.
+
+Test mode skips restore reports. A completed folder copy counts immediately. A ZIP-only restore counts after a successful native save. If a saved ZIP recovers files that missed the folder, it updates the same receipt. Cancellation, repeat saves and old retries cannot add another restore. The queue holds up to 32 reports and drops entries older than seven days on the next flush. Reports go directly to the configured endpoint without cookies or redirects. The app never waits on the network for stats before returning results.
+
 ## Checks
 
 Use `bun run test --run`, `bun run lint`, `bunx tsc --noEmit` and `bun run build`. The route tests read back generated downloads, including caption pixels, audio and video timestamps, QuickTime metadata, failure cases and recovery. FFmpeg and FFprobe must be on PATH.

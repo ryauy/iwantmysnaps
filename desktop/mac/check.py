@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import sqlite3
 import signal
 import socket
 import subprocess as sp
@@ -100,6 +101,7 @@ def check(app, folder):
     token = secrets.token_hex(32)
     env = dict(HOME=str(work), TMPDIR=str(work), LANG="en_US.UTF-8", PATH="/usr/bin:/bin:/usr/sbin:/sbin",
                PORT=str(port), HOSTNAME="127.0.0.1", IWANT_DESKTOP_TOKEN=token, NEXT_TELEMETRY_DISABLED="1",
+               IWANT_STATS_DIR=str(folder / "preferences"),
                IWANT_EXIFTOOL_PATH=str(resources / "exiftool/bin/exiftool"),
                FFMPEG_PATH=str(helpers / "ffmpeg"), FFPROBE_PATH=str(helpers / "ffprobe"))
     forbidden = ["/usr/local", "/opt/homebrew", str(PROJECT), str(Path.home() / ".nvm"), str(Path.home() / ".bun")]
@@ -112,7 +114,7 @@ def check(app, folder):
 
     def call(route, data=None, headers=None, auth=True, status=200):
         h = {"Cookie": "iwant=" + token} if auth else {}
-        req = Request(base + route, data, {**h, **(headers or {})})
+        req = Request(base + route if route else f"http://127.0.0.1:{port}/", data, {**h, **(headers or {})})
         try:
             response = client.open(req, timeout=40)
         except HTTPError as error:
@@ -132,6 +134,12 @@ def check(app, folder):
         else:
             raise RuntimeError("Startup timed out")
         call("download", auth=False, status=403)
+        call("stats", b"{}", auth=False, status=403)
+        reporting = b"Sends basic usage and restore stats" in call("")
+        if reporting:
+            for _ in range(2):
+                call("stats", b'{"opened":true}', {"Content-Type": "application/json",
+                     "Origin": f"http://127.0.0.1:{port}"}, status=204)
         call("process", headers={"Origin": "https://example.invalid"}, status=403)
         sid = ""
         for name in ["second.zip", "first.zip"]:
@@ -149,6 +157,13 @@ def check(app, folder):
         assert result["type"] == "complete" and result["photos"] == result["videos"] == 1, result
         assert not (result["errors"] or result["warnings"] or result["localFailures"]), result
         archive = call("download?sessionId=" + sid)
+        if reporting:
+            # The sandbox blocks delivery. A repeated open and restore queue two reports.
+            with sqlite3.connect(folder / "preferences" / "usage.sqlite") as db:
+                pending = db.execute("SELECT result,bucket,first FROM outbox ORDER BY rowid").fetchall()
+                assert pending == [("opened", "0", 0), ("complete", "1-9", 1)], pending
+        else:
+            assert not (folder / "preferences").exists(), "Unexpected reporting in local build"
     finally:
         proc.stdin.close()  # simulate abrupt loss of the window
         try:
