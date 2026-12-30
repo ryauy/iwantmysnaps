@@ -25,6 +25,9 @@ function coordinates(location?: string) {
   const latitude = Number(match[1]);
   const longitude = Number(match[2]);
   if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return;
+  // Snapchat uses a pair of zeroes for an unknown location. Either axis
+  // on its own can legitimately be zero.
+  if (latitude === 0 && longitude === 0) return;
   return { GPSLatitude: latitude, GPSLongitude: longitude };
 }
 

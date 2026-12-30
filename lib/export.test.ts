@@ -227,6 +227,30 @@ it('reads long compressed HTML and uses the exact ID even when the ZIP clock dis
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it('keeps the capture date without writing a placeholder GPS pin or counting duplicate rows as lost', async () => {
+  const blank = { ...row, Location: 'Latitude, Longitude: 0.0, 0.0' };
+  const data = await send([{ [manifest]: history(blank, blank), [main]: photo }]);
+  expect(data).toMatchObject({ totalMemories: 1, remote: 0 });
+  expect(data.warnings.join(' ')).not.toMatch(/miss|could not|no definite|ZIP parts/i);
+  await run(data.sessionId);
+  const saved = await files(data.sessionId);
+  const sample = path.join(tmp, 'saved.jpg');
+  await writeFile(sample, saved['2024-03-16_01-15-00.jpg']);
+  const tags = await exiftool.read(sample);
+  expect(tags.DateTimeOriginal?.toString()).toContain('2024');
+  expect(tags.GPSLatitude).toBeUndefined();
+  expect(tags.GPSLongitude).toBeUndefined();
+});
+
+it.each([[0, 36], [51, 0]])('keeps a real location with one zero coordinate (%i, %i)', async (lat, lon) => {
+  const located = { ...row, Location: `${lat}, ${lon}` };
+  const { sessionId } = await send([{ [manifest]: history(located), [main]: photo }]);
+  await run(sessionId);
+  const sample = path.join(tmp, 'photo.jpg');
+  await writeFile(sample, Object.values(await files(sessionId))[0]);
+  expect(await exiftool.read(sample)).toMatchObject({ GPSLatitude: lat, GPSLongitude: lon });
+});
+
 it('keeps both ambiguous photos with no invented EXIF, including when another history lists their IDs', async () => {
   const other = { ...row, Location: '10, 20' };
   const html = [id, 'second'].map(mid =>

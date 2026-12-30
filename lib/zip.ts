@@ -14,9 +14,19 @@ export interface Media {
   id: string;
   day: string;
   time: number;
+  // The same media ID can be included again on a different day.
+  exactTimes?: Set<number>;
   video: boolean;
   main: Member;
   overlay?: Member;
+}
+
+// yauzl prefers extended modification times. A plain DOS entry has a
+// two-second clock, even when its value happens to be an exact second.
+function hasExtendedTime(entry: yauzl.Entry) {
+  return entry.extraFields.some(({ id, data }) =>
+    (id === 0x5455 && data.length >= 5 && (data[0] & 1) !== 0) ||
+    (id === 0x000a && data.length === 32 && data.readUInt16LE(4) === 1 && data.readUInt16LE(6) === 24));
 }
 
 export async function isZipFile(filePath: string): Promise<boolean> {
@@ -79,17 +89,26 @@ export async function openExport(dir: string) {
         const [, day, rawId, part, ext] = match;
         const id = rawId.toLowerCase();
         const isMain = part.toLowerCase() === 'main';
-        const previous = isMain ? media.get(id)?.main : overlays.get(id);
-        if (previous) {
-          if (previous.entry.crc32 !== entry.crc32 || previous.entry.uncompressedSize !== entry.uncompressedSize) {
-            throw new Error('Two different files have the same memory ID. Select parts from just one export.');
-          }
-          continue;
+        const existing = media.get(id);
+        const previous = isMain ? existing?.main : overlays.get(id);
+        const video = /^(mp4|mov|m4v)$/i.test(ext);
+        if (previous && (previous.entry.crc32 !== entry.crc32 ||
+            previous.entry.uncompressedSize !== entry.uncompressedSize || (isMain && existing?.video !== video))) {
+          throw new Error('Two different files have the same memory ID. Select parts from just one export.');
         }
         if (isMain) {
           const time = entry.getLastModDate({ timezone: 'UTC' }).getTime();
-          media.set(id, { id, day, time, video: /^(mp4|mov|m4v)$/i.test(ext), main: member });
-        } else {
+          const exact = hasExtendedTime(entry);
+          if (existing) {
+            // Prefer a precise timestamp, then the earliest copy regardless
+            // of the order in which the ZIPs finished uploading.
+            const prefer = exact !== !!existing.exactTimes ? exact : time < existing.time;
+            if (exact) (existing.exactTimes ??= new Set()).add(time);
+            if (prefer) Object.assign(existing, { day, time, main: member });
+          } else {
+            media.set(id, { id, day, time, exactTimes: exact ? new Set([time]) : undefined, video, main: member });
+          }
+        } else if (!previous) {
           overlays.set(id, member);
         }
       }

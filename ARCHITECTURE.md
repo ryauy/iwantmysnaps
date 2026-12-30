@@ -15,7 +15,7 @@ The [Windows build](desktop/windows/README.md) packages the same interface and r
 1. The browser streams each selected file to `POST /api/upload`. Subsequent parts send the first response’s session ID in `X-Session-Id`. A partial upload stays out of the index until the stream finishes.
 2. `POST /api/analyze` opens the session’s ZIP files with yauzl. `lib/zip.ts` indexes main media and overlays by ID, even across directories and ZIP parts. It rejects conflicting duplicate entries and checks CRCs while reading. Entries never supply filesystem paths.
 3. `lib/history.ts` reads JSON and HTML histories. Structured fields take priority. Repeated media IDs collapse across lists, while distinct entries from either source survive. Missing links are valid for bundled media.
-4. `lib/match.ts` matches by ID and media type first. For rows without IDs it compares UTC timestamps at ZIP’s two-second precision. A group needs the same number of files and rows and a single unambiguous time and location. Ambiguous files retain their day and ID in the filename. The app reports missing matches and orphan overlays.
+4. `lib/match.ts` matches by ID and media type first. For rows without IDs, it compares UTC seconds from extended ZIP timestamps. A DOS-only entry widens only the two-second interval it can match. Files sharing an interval need enough history rows and one unambiguous time and location. Repeated copies of an ID can have different timestamps. Each copy can explain a row, but the earliest clear match supplies the saved date. Extra identical rows without download links count separately from unmatched entries. Ambiguous files retain their day and ID in the filename.
 5. The analysis counts only media files or rows with usable links. The size estimate uses uncompressed media and overlay sizes, with a rough allowance for remote files. Re-encoding and temporary copies can change disk requirements.
 
 ## Processing and output
@@ -24,7 +24,7 @@ The [Windows build](desktop/windows/README.md) packages the same interface and r
 
 - A matching ZIP entry takes precedence over the network. Linked histories can return a single media file or a ZIP containing a main file and an overlay. A failed direct download can fall back to the history link. Tests mock these responses.
 - Sharp handles photo orientation, WebP or PNG overlays, and JPEG output. FFprobe reads video dimensions and display rotation. FFmpeg composites the full caption canvas and copies audio. A damaged overlay produces a warning and the original media can still be recovered.
-- ExifTool writes capture times with the browser time zone, UTC QuickTime dates and available GPS tags. Uncertain history matches skip tagging.
+- ExifTool writes capture times with the browser time zone, UTC QuickTime dates and available GPS tags. A latitude and longitude of zero together are treated as missing. Either coordinate alone can be zero. Uncertain history matches skip tagging.
 - Each worker stages its files privately, then moves the completed result into `processed/`. Optional copies use exclusive creation in the selected desktop folder or, when running from source, `memories_output/`. An existing backup keeps its name and contents. Local copy failures leave the downloadable result intact.
 - `HEAD /api/download` checks availability. `GET /api/download` streams a ZIP through archiver only when at least one media file is present. `GET /api/errors` returns the last list of skipped files.
 

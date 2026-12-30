@@ -8,6 +8,14 @@ Select every ZIP from the **same request** at once. Keep them zipped, even if yo
 
 Each ZIP can be up to 5 GB. You can also open an older JSON or HTML history up to 128 MB if its download links still work. Only open exports you trust.
 
+## Why are there more history entries than files?
+
+Snapchat can list the same photo or video more than once. The app saves one copy per media ID, using the earliest date it can match. Extra history entries can also have a date but no matching file or download link. The number of those entries alone can’t tell you how many photos or videos are missing.
+
+If Snapchat sent more ZIPs for that request, select them together. If you already selected every part, check those dates in Memories and, if you use it, My Eyes Only. A Snap can appear in your history even if its file isn't in the ZIPs.
+
+When the app finds a file but can't tell which history entry goes with it, it still saves the file and leaves its date and location alone.
+
 ## Can I try a few first?
 
 Turn on **test mode** to restore up to ten Memories. Choose an empty folder so you can check them. Start over with test mode off for the full export. If you reuse a folder, the app gives new copies different names.

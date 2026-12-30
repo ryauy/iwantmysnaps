@@ -1,5 +1,6 @@
 """Verify a packaged restore. The inspector uses host FFmpeg. The app cannot."""
 import argparse
+import calendar
 import hashlib
 from io import BytesIO
 import json
@@ -9,6 +10,7 @@ import secrets
 import sqlite3
 import signal
 import socket
+import struct
 import subprocess as sp
 import tempfile
 import time
@@ -82,6 +84,36 @@ def verify_output(folder, output, archive):
     assert audio(folder / "rotate.mp4") == audio(output / VIDEO)
 
 
+def check_history_matching(folder, call):
+    # Plain ZIP times round both photos to :00. The extended fields disambiguate
+    # them. One has two identical history rows and another copy the next day.
+    stamps = ["2024-03-17 01:15:00", "2024-03-16 01:15:01", "2024-03-16 01:15:00"]
+    rows = [{"Date": stamp + " UTC", "Media Type": "Image", "Location": "0, 0"}
+            for stamp in [*stamps, stamps[-1], "2024-03-18 01:15:00"]]
+    content = BytesIO()
+    with ZipFile(content, "w") as z:
+        z.writestr("json/memories_history.json", json.dumps({"Saved Media": rows}))
+        for stamp, media_id in zip(stamps, ["first", "other", "first"]):
+            clock = time.strptime(stamp, "%Y-%m-%d %H:%M:%S")
+            entry = ZipInfo(f"memories/{stamp[:10]}_{media_id}-main.jpg", clock[:6])
+            entry.extra = struct.pack("<HHBI", 0x5455, 5, 1, calendar.timegm(clock))
+            z.writestr(entry, (folder / "blue.jpg").read_bytes())
+    session = call("upload", content.getvalue(), {"Content-Type": "application/zip"})
+    sid = json.loads(session)["sessionId"]
+    stats = json.loads(call("analyze", json.dumps({"sessionId": sid}).encode(), {"Content-Type": "application/json"}))
+    assert stats["totalMemories"] == 2 and stats["remote"] == 0
+    notes = " ".join(stats["warnings"])
+    assert "2 extra entries" in notes and "1 history entry" in notes and "no clear" not in notes
+    call(f"process?sessionId={sid}&limit=2&timezone=UTC")
+    with ZipFile(BytesIO(call("download?sessionId=" + sid))) as z:
+        assert sorted(z.namelist()) == ["2024-03-16_01-15-00.jpg", "2024-03-16_01-15-01.jpg"]
+        for name in z.namelist():
+            tags = json.loads(sp.check_output(["exiftool", "-j", "-GPSLatitude", "-GPSLongitude",
+                                                "-DateTimeOriginal", "-"], input=z.read(name)))[0]
+            assert "GPSLatitude" not in tags and "GPSLongitude" not in tags
+            assert tags["DateTimeOriginal"] == "2024:03:16 " + name[11:19].replace("-", ":")
+
+
 def check(app, folder):
     fixtures(folder)
     sp.run(["codesign", "--verify", "--strict", "--deep", app], check=True)
@@ -141,6 +173,7 @@ def check(app, folder):
                 call("stats", b'{"opened":true}', {"Content-Type": "application/json",
                      "Origin": f"http://127.0.0.1:{port}"}, status=204)
         call("process", headers={"Origin": "https://example.invalid"}, status=403)
+        check_history_matching(folder, call)
         sid = ""
         for name in ["second.zip", "first.zip"]:
             part = call("upload", (folder / name).read_bytes(),
@@ -175,7 +208,8 @@ def check(app, folder):
     assert not (work / "exportsnaps").exists(), "Temporary uploads left behind"
     sp.run(["codesign", "--verify", "--strict", "--deep", copy], check=True)
     verify_output(folder, output, archive)
-    print("PASS offline split ZIP, access checks, folder and ZIP equality, caption on every frame, "
+    print("PASS extended ZIP times, repeated entries, blank GPS, offline split ZIP, access checks, "
+          "folder and ZIP equality, caption on every frame, "
           "audio, dates, GPS, shutdown and unchanged app signature")
 
 

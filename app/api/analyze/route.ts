@@ -62,17 +62,29 @@ export async function POST(req: Request) {
     if (rejected) warnings.push('Skipped ' + rejected + (rejected === 1 ? ' history row' : ' history rows') +
       ' with an invalid date or media type.');
     const rows = reconcile(histories);
-    const { memories, missing, remote, unverified } = matchMedia(rows, bundle.media);
+    const { memories, missing, remote, unverified, repeated } = matchMedia(rows, bundle.media);
     if (!memories.length) {
       const error = missing
         ? 'The history has no usable download links. Select all ZIP parts together, including the ones with media.'
         : 'No memories found. Select all the original Snapchat ZIPs or a history with download links.';
       return NextResponse.json({ error }, { status: 400 });
     }
-    if (missing) warnings.push(missing + (missing === 1 ? ' history entry' : ' history entries') +
-      ' could not be matched to files. Check that all ZIP parts are included.');
-    if (unverified) warnings.push(unverified + (unverified === 1 ? ' file has' : ' files have') +
-      ' no definite history match. We’ll skip adding dates and locations to ' + (unverified === 1 ? 'it.' : 'them.'));
+    if (missing) {
+      if (bundle.media.size && !unverified) {
+        const files = bundle.media.size === 1 ? 'The file' : 'All ' + bundle.media.size.toLocaleString('en-US') + ' files';
+        warnings.push(files + ' in your ' + (bundle.parts === 1 ? 'ZIP' : 'ZIPs') + ' matched Snapchat’s history.' +
+          (repeated ? ' ' + repeated.toLocaleString('en-US') + (repeated === 1 ? ' extra entry matches' : ' extra entries match') +
+            ' files already counted.' : ''));
+      }
+      const entries = missing.toLocaleString('en-US') + (missing === 1 ? ' history entry' : ' history entries');
+      const reason = unverified
+        ? ' could not be paired with a specific file or download link.'
+        : (missing === 1 ? ' has' : ' have') + ' no matching file or download link here.';
+      warnings.push(entries + reason + ' If Snapchat sent more ZIPs for this export, select them together.');
+    }
+    if (unverified) warnings.push(unverified.toLocaleString('en-US') +
+      (unverified === 1 ? ' file has' : ' files have') +
+      ' no clear history match. We’ll keep the original media without adding dates or locations.');
     if (bundle.orphanCount) warnings.push(bundle.orphanCount + (bundle.orphanCount === 1 ? ' overlay has' : ' overlays have') +
       ' no matching photo or video. Include the other ZIP parts.');
 
